@@ -39,7 +39,6 @@ interface DraftLine {
   romaji: string;
   en: string;
   note: string;
-  time: string;
 }
 
 function createEmptyLine(): DraftLine {
@@ -49,7 +48,6 @@ function createEmptyLine(): DraftLine {
     romaji: "",
     en: "",
     note: "",
-    time: "",
   };
 }
 
@@ -179,19 +177,13 @@ export function SubmitLyricsForm({
           line.en.trim() ||
           line.note.trim()
       )
-      .map((line, index) => {
-        const parsedTime = line.time.trim() ? Number(line.time.trim()) : NaN;
-        const hasValidTime = Number.isFinite(parsedTime) && parsedTime >= 0;
-
-        return {
-          line: index + 1,
-          jp: line.jp.trim(),
-          romaji: line.romaji.trim(),
-          en: line.en.trim(),
-          ...(line.note.trim() ? { note: line.note.trim() } : {}),
-          ...(hasValidTime ? { time: parsedTime } : {}),
-        };
-      });
+      .map((line, index) => ({
+        line: index + 1,
+        jp: line.jp.trim(),
+        romaji: line.romaji.trim(),
+        en: line.en.trim(),
+        ...(line.note.trim() ? { note: line.note.trim() } : {}),
+      }));
   }, [draftLines]);
 
   async function handleAuthSubmit(e: FormEvent) {
@@ -270,7 +262,6 @@ export function SubmitLyricsForm({
       romaji: romajiLines[idx] ?? "",
       en: enLines[idx] ?? "",
       note: draftLines[idx]?.note ?? "",
-      time: draftLines[idx]?.time ?? "",
     }));
 
     setDraftLines(nextLines);
@@ -974,8 +965,7 @@ export function SubmitLyricsForm({
                 3. Line-by-Line Editor ({draftLines.length})
               </h2>
               <p className="text-xs text-[#4b635e]">
-                Edit individual lines, attach optional footnotes (one per line),
-                or set optional sync timestamps in seconds.
+                Edit individual lines or attach optional translator footnotes.
               </p>
             </div>
 
@@ -1073,37 +1063,19 @@ export function SubmitLyricsForm({
                       className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-2 text-sm text-[#1e292b] focus:border-[#0d7a61] focus:outline-none"
                     />
                   </div>
-                  <div className="grid grid-cols-[1fr_7rem] gap-2">
-                    <div>
-                      <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-[#4b635e]">
-                        Footnotes (optional)
-                      </label>
-                      <input
-                        type="text"
-                        value={line.note}
-                        onChange={(e) =>
-                          updateDraftLine(line.id, "note", e.target.value)
-                        }
-                        placeholder="Wordplay or cultural note..."
-                        className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-2 text-sm text-[#1e292b] focus:border-[#0d7a61] focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-[#4b635e]">
-                        Time (sec)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        step="0.1"
-                        value={line.time}
-                        onChange={(e) =>
-                          updateDraftLine(line.id, "time", e.target.value)
-                        }
-                        placeholder="12.5"
-                        className="w-full rounded-lg border border-[#9adcc7] bg-white px-2.5 py-2 font-mono text-sm text-[#1e292b] focus:border-[#0d7a61] focus:outline-none"
-                      />
-                    </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-[#4b635e]">
+                      Footnotes (optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={line.note}
+                      onChange={(e) =>
+                        updateDraftLine(line.id, "note", e.target.value)
+                      }
+                      placeholder="Wordplay or cultural note..."
+                      className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-2 text-sm text-[#1e292b] focus:border-[#0d7a61] focus:outline-none"
+                    />
                   </div>
                 </div>
               </div>

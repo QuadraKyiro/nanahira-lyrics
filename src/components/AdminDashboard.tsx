@@ -1,0 +1,1596 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Edit3,
+  ExternalLink,
+  Plus,
+  Save,
+  Search,
+  ShieldCheck,
+  Trash2,
+  X,
+  XCircle,
+} from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
+import { toSlug } from "@/lib/slugify";
+import {
+  parseLyricLines,
+  type Json,
+  type SongRow,
+  type TranslationRow,
+} from "@/types/database";
+
+interface AdminDashboardProps {
+  initialSongs: SongRow[];
+  initialTranslations: TranslationRow[];
+  initialSongId?: string;
+  adminEmail: string;
+}
+
+type AdminTab = "pending" | "all" | "rejected";
+type StatusFilter = "ALL" | "approved" | "pending" | "rejected";
+
+interface SongDraft {
+  title_jp: string;
+  title_en: string;
+  title_romaji: string;
+  slug: string;
+  producer: string;
+  circle: string;
+  release_year: string;
+  youtube_url: string;
+  status: string;
+}
+
+interface EditableLyricLine {
+  id: string;
+  jp: string;
+  romaji: string;
+  en: string;
+  note: string;
+  time: string;
+}
+
+interface TranslationDraft {
+  translator_name: string;
+  version_label: string;
+  status: string;
+  lines: EditableLyricLine[];
+}
+
+function StatusBadge({ status }: { status: string }) {
+  if (status === "approved") {
+    return (
+      <span className="rounded-full bg-[#aaf2dc] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#0f3d33]">
+        approved
+      </span>
+    );
+  }
+  if (status === "rejected") {
+    return (
+      <span className="rounded-full bg-rose-100 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-rose-800">
+        rejected
+      </span>
+    );
+  }
+  return (
+    <span className="rounded-full bg-[#fffbe6] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#5e5018] ring-1 ring-[#eadb96]">
+      pending
+    </span>
+  );
+}
+
+export function AdminDashboard({
+  initialSongs,
+  initialTranslations,
+  initialSongId,
+  adminEmail,
+}: AdminDashboardProps) {
+  const router = useRouter();
+  const [songs, setSongs] = useState<SongRow[]>(initialSongs);
+  const [translations, setTranslations] =
+    useState<TranslationRow[]>(initialTranslations);
+
+  const pendingSongsCount = useMemo(
+    () => songs.filter((s) => s.status === "pending").length,
+    [songs]
+  );
+  const pendingTranslationsCount = useMemo(
+    () => translations.filter((t) => t.status === "pending").length,
+    [translations]
+  );
+  const totalPendingCount = pendingSongsCount + pendingTranslationsCount;
+
+  const [activeTab, setActiveTab] = useState<AdminTab>(
+    initialSongId
+      ? "all"
+      : totalPendingCount > 0
+        ? "pending"
+        : "all"
+  );
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  // Confirm delete state
+  const [confirmDeleteSongId, setConfirmDeleteSongId] = useState<string | null>(
+    null
+  );
+  const [confirmDeleteTranslationId, setConfirmDeleteTranslationId] = useState<
+    string | null
+  >(null);
+
+  // Editing song metadata state
+  const [editingSongId, setEditingSongId] = useState<string | null>(
+    initialSongId ?? null
+  );
+  const [songDraft, setSongDraft] = useState<SongDraft | null>(() => {
+    if (!initialSongId) {
+      return null;
+    }
+    const found = initialSongs.find((s) => s.id === initialSongId);
+    if (!found) {
+      return null;
+    }
+    return {
+      title_jp: found.title_jp,
+      title_en: found.title_en ?? "",
+      title_romaji: found.title_romaji ?? "",
+      slug: found.slug,
+      producer: found.producer ?? "",
+      circle: found.circle ?? "",
+      release_year: found.release_year ? String(found.release_year) : "",
+      youtube_url: found.youtube_url ?? "",
+      status: found.status,
+    };
+  });
+
+  // Editing translation lyrics state
+  const [editingTranslationId, setEditingTranslationId] = useState<
+    string | null
+  >(null);
+  const [translationDraft, setTranslationDraft] =
+    useState<TranslationDraft | null>(null);
+
+  const translationsBySong = useMemo(() => {
+    const map = new Map<string, TranslationRow[]>();
+    for (const t of translations) {
+      const list = map.get(t.song_id) ?? [];
+      list.push(t);
+      map.set(t.song_id, list);
+    }
+    return map;
+  }, [translations]);
+
+  const songById = useMemo(() => {
+    const map = new Map<string, SongRow>();
+    for (const s of songs) {
+      map.set(s.id, s);
+    }
+    return map;
+  }, [songs]);
+
+  const pendingSongs = useMemo(
+    () => songs.filter((s) => s.status === "pending"),
+    [songs]
+  );
+  const pendingTranslations = useMemo(
+    () => translations.filter((t) => t.status === "pending"),
+    [translations]
+  );
+
+  const rejectedSongs = useMemo(
+    () => songs.filter((s) => s.status === "rejected"),
+    [songs]
+  );
+  const rejectedTranslations = useMemo(
+    () => translations.filter((t) => t.status === "rejected"),
+    [translations]
+  );
+
+  const filteredSongs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return songs.filter((song) => {
+      if (statusFilter !== "ALL" && song.status !== statusFilter) {
+        return false;
+      }
+      if (!q) {
+        return true;
+      }
+      return [
+        song.title_jp,
+        song.title_en ?? "",
+        song.title_romaji ?? "",
+        song.slug,
+        song.producer ?? "",
+        song.circle ?? "",
+      ].some((v) => v.toLowerCase().includes(q));
+    });
+  }, [songs, searchQuery, statusFilter]);
+
+  function startEditSong(song: SongRow) {
+    setEditingSongId(song.id);
+    setSongDraft({
+      title_jp: song.title_jp,
+      title_en: song.title_en ?? "",
+      title_romaji: song.title_romaji ?? "",
+      slug: song.slug,
+      producer: song.producer ?? "",
+      circle: song.circle ?? "",
+      release_year: song.release_year ? String(song.release_year) : "",
+      youtube_url: song.youtube_url ?? "",
+      status: song.status,
+    });
+  }
+
+  function startEditTranslation(t: TranslationRow) {
+    const parsed = parseLyricLines(t.lines);
+    setEditingTranslationId(t.id);
+    setTranslationDraft({
+      translator_name: t.translator_name ?? "",
+      version_label: t.version_label,
+      status: t.status,
+      lines: parsed.map((line) => ({
+        id: crypto.randomUUID(),
+        jp: line.jp,
+        romaji: line.romaji,
+        en: line.en,
+        note: line.note ?? "",
+        time: typeof line.time === "number" ? String(line.time) : "",
+      })),
+    });
+  }
+
+  async function updateSongStatus(
+    songId: string,
+    nextStatus: "approved" | "rejected" | "pending",
+    alsoApproveTranslations = false
+  ) {
+    setBusyKey(`song-status-${songId}`);
+    setBanner(null);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from("songs")
+        .update({ status: nextStatus })
+        .eq("id", songId);
+
+      if (error) {
+        setBanner({ type: "error", text: `Song update failed: ${error.message}` });
+        return;
+      }
+
+      setSongs((prev) =>
+        prev.map((s) => (s.id === songId ? { ...s, status: nextStatus } : s))
+      );
+
+      if (alsoApproveTranslations && nextStatus === "approved") {
+        const { error: transErr } = await supabase
+          .from("translations")
+          .update({ status: "approved" })
+          .eq("song_id", songId)
+          .eq("status", "pending");
+        if (transErr) {
+          setBanner({
+            type: "error",
+            text: `Song approved, but translation update failed: ${transErr.message}`,
+          });
+          return;
+        }
+        setTranslations((prev) =>
+          prev.map((t) =>
+            t.song_id === songId && t.status === "pending"
+              ? { ...t, status: "approved" }
+              : t
+          )
+        );
+      }
+
+      setBanner({
+        type: "success",
+        text: alsoApproveTranslations
+          ? `Song and its pending translations set to "${nextStatus}".`
+          : `Song status updated to "${nextStatus}".`,
+      });
+      router.refresh();
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function updateTranslationStatus(
+    translationId: string,
+    nextStatus: "approved" | "rejected" | "pending"
+  ) {
+    setBusyKey(`trans-status-${translationId}`);
+    setBanner(null);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from("translations")
+        .update({ status: nextStatus })
+        .eq("id", translationId);
+
+      if (error) {
+        setBanner({
+          type: "error",
+          text: `Translation update failed: ${error.message}`,
+        });
+        return;
+      }
+
+      setTranslations((prev) =>
+        prev.map((t) =>
+          t.id === translationId ? { ...t, status: nextStatus } : t
+        )
+      );
+      setBanner({
+        type: "success",
+        text: `Translation status updated to "${nextStatus}".`,
+      });
+      router.refresh();
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function saveSongEdit(songId: string) {
+    if (!songDraft) {
+      return;
+    }
+    if (!songDraft.title_jp.trim() || !songDraft.slug.trim()) {
+      setBanner({
+        type: "error",
+        text: "Japanese title and slug are required.",
+      });
+      return;
+    }
+
+    let parsedYear: number | null = null;
+    if (songDraft.release_year.trim()) {
+      const n = Number(songDraft.release_year.trim());
+      if (!Number.isInteger(n) || n < 1990 || n > 2100) {
+        setBanner({
+          type: "error",
+          text: "Release year must be an integer between 1990 and 2100.",
+        });
+        return;
+      }
+      parsedYear = n;
+    }
+
+    setBusyKey(`save-song-${songId}`);
+    setBanner(null);
+    try {
+      const supabase = createClient();
+      const updates = {
+        title_jp: songDraft.title_jp.trim(),
+        title_en: songDraft.title_en.trim() || null,
+        title_romaji: songDraft.title_romaji.trim() || null,
+        slug: toSlug(songDraft.slug) || songDraft.slug.trim(),
+        producer: songDraft.producer.trim() || null,
+        circle: songDraft.circle.trim() || null,
+        release_year: parsedYear,
+        youtube_url: songDraft.youtube_url.trim() || null,
+        status: songDraft.status,
+      };
+
+      const { error } = await supabase
+        .from("songs")
+        .update(updates)
+        .eq("id", songId);
+
+      if (error) {
+        setBanner({
+          type: "error",
+          text: `Failed to save song changes: ${error.message}`,
+        });
+        return;
+      }
+
+      setSongs((prev) =>
+        prev.map((s) => (s.id === songId ? { ...s, ...updates } : s))
+      );
+      setEditingSongId(null);
+      setSongDraft(null);
+      setBanner({ type: "success", text: "Song metadata updated." });
+      router.refresh();
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function saveTranslationEdit(translationId: string) {
+    if (!translationDraft) {
+      return;
+    }
+
+    const formattedLines = translationDraft.lines
+      .filter(
+        (l) =>
+          l.jp.trim() || l.romaji.trim() || l.en.trim() || l.note.trim()
+      )
+      .map((l, idx) => {
+        const parsedTime = l.time.trim() ? Number(l.time.trim()) : NaN;
+        const hasValidTime = Number.isFinite(parsedTime) && parsedTime >= 0;
+        return {
+          line: idx + 1,
+          jp: l.jp.trim(),
+          romaji: l.romaji.trim(),
+          en: l.en.trim(),
+          ...(l.note.trim() ? { note: l.note.trim() } : {}),
+          ...(hasValidTime ? { time: parsedTime } : {}),
+        };
+      });
+
+    setBusyKey(`save-trans-${translationId}`);
+    setBanner(null);
+    try {
+      const supabase = createClient();
+      const updates = {
+        translator_name: translationDraft.translator_name.trim() || null,
+        version_label: translationDraft.version_label.trim() || "Standard",
+        status: translationDraft.status,
+        lines: formattedLines as unknown as NonNullable<Json>,
+      };
+
+      const { error } = await supabase
+        .from("translations")
+        .update(updates)
+        .eq("id", translationId);
+
+      if (error) {
+        setBanner({
+          type: "error",
+          text: `Failed to save lyrics changes: ${error.message}`,
+        });
+        return;
+      }
+
+      setTranslations((prev) =>
+        prev.map((t) =>
+          t.id === translationId ? { ...t, ...updates } : t
+        )
+      );
+      setEditingTranslationId(null);
+      setTranslationDraft(null);
+      setBanner({
+        type: "success",
+        text: `Lyrics updated (${formattedLines.length} lines saved).`,
+      });
+      router.refresh();
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function deleteEntireSong(songId: string) {
+    setBusyKey(`delete-song-${songId}`);
+    setBanner(null);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.from("songs").delete().eq("id", songId);
+
+      if (error) {
+        setBanner({
+          type: "error",
+          text: `Failed to delete song: ${error.message}`,
+        });
+        return;
+      }
+
+      setSongs((prev) => prev.filter((s) => s.id !== songId));
+      setTranslations((prev) => prev.filter((t) => t.song_id !== songId));
+      setConfirmDeleteSongId(null);
+      if (editingSongId === songId) {
+        setEditingSongId(null);
+        setSongDraft(null);
+      }
+      setBanner({
+        type: "success",
+        text: "Song and all linked translations were permanently deleted.",
+      });
+      router.refresh();
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function deleteTranslation(translationId: string) {
+    setBusyKey(`delete-trans-${translationId}`);
+    setBanner(null);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from("translations")
+        .delete()
+        .eq("id", translationId);
+
+      if (error) {
+        setBanner({
+          type: "error",
+          text: `Failed to delete translation: ${error.message}`,
+        });
+        return;
+      }
+
+      setTranslations((prev) => prev.filter((t) => t.id !== translationId));
+      setConfirmDeleteTranslationId(null);
+      if (editingTranslationId === translationId) {
+        setEditingTranslationId(null);
+        setTranslationDraft(null);
+      }
+      setBanner({
+        type: "success",
+        text: "Translation permanently deleted.",
+      });
+      router.refresh();
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  function renderTranslationEditor(t: TranslationRow) {
+    if (editingTranslationId !== t.id || !translationDraft) {
+      return null;
+    }
+
+    return (
+      <div className="mt-4 space-y-4 rounded-xl border-2 border-[#0d7a61] bg-[#f5fdfb] p-4">
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="text-sm font-extrabold text-[#0f3d33]">
+            Editing Lyrics ({translationDraft.lines.length} lines)
+          </h4>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingTranslationId(null);
+              setTranslationDraft(null);
+            }}
+            className="rounded-lg p-1 text-[#4b635e] hover:bg-[#daf9ef] hover:text-[#0f3d33]"
+            aria-label="Close lyrics editor"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+              Version Label
+            </label>
+            <input
+              type="text"
+              value={translationDraft.version_label}
+              onChange={(e) =>
+                setTranslationDraft({
+                  ...translationDraft,
+                  version_label: e.target.value,
+                })
+              }
+              className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+              Translator Name
+            </label>
+            <input
+              type="text"
+              value={translationDraft.translator_name}
+              onChange={(e) =>
+                setTranslationDraft({
+                  ...translationDraft,
+                  translator_name: e.target.value,
+                })
+              }
+              className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+              Status
+            </label>
+            <select
+              value={translationDraft.status}
+              onChange={(e) =>
+                setTranslationDraft({
+                  ...translationDraft,
+                  status: e.target.value,
+                })
+              }
+              className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm font-semibold"
+            >
+              <option value="approved">approved</option>
+              <option value="pending">pending</option>
+              <option value="rejected">rejected</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="max-h-[480px] space-y-3 overflow-y-auto pr-1">
+          {translationDraft.lines.map((line, idx) => (
+            <div
+              key={line.id}
+              className="rounded-xl border border-[#bfeede] bg-white p-3"
+            >
+              <div className="mb-2 flex items-center justify-between">
+                <span className="font-mono text-xs font-bold text-[#0d7a61]">
+                  LINE {String(idx + 1).padStart(2, "0")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTranslationDraft({
+                      ...translationDraft,
+                      lines: translationDraft.lines.filter(
+                        (item) => item.id !== line.id
+                      ),
+                    })
+                  }
+                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-bold text-rose-700 hover:bg-rose-50"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>Remove</span>
+                </button>
+              </div>
+
+              <div className="grid gap-2.5 md:grid-cols-2">
+                <input
+                  type="text"
+                  value={line.jp}
+                  onChange={(e) =>
+                    setTranslationDraft({
+                      ...translationDraft,
+                      lines: translationDraft.lines.map((item) =>
+                        item.id === line.id
+                          ? { ...item, jp: e.target.value }
+                          : item
+                      ),
+                    })
+                  }
+                  placeholder="Japanese"
+                  className="font-jp rounded-lg border border-[#bfeede] px-2.5 py-1.5 text-sm"
+                />
+                <input
+                  type="text"
+                  value={line.romaji}
+                  onChange={(e) =>
+                    setTranslationDraft({
+                      ...translationDraft,
+                      lines: translationDraft.lines.map((item) =>
+                        item.id === line.id
+                          ? { ...item, romaji: e.target.value }
+                          : item
+                      ),
+                    })
+                  }
+                  placeholder="Romaji"
+                  className="font-romaji rounded-lg border border-[#bfeede] px-2.5 py-1.5 text-sm"
+                />
+                <input
+                  type="text"
+                  value={line.en}
+                  onChange={(e) =>
+                    setTranslationDraft({
+                      ...translationDraft,
+                      lines: translationDraft.lines.map((item) =>
+                        item.id === line.id
+                          ? { ...item, en: e.target.value }
+                          : item
+                      ),
+                    })
+                  }
+                  placeholder="English"
+                  className="rounded-lg border border-[#bfeede] px-2.5 py-1.5 text-sm"
+                />
+                <div className="grid grid-cols-[1fr_6.5rem] gap-2">
+                  <textarea
+                    rows={1}
+                    value={line.note}
+                    onChange={(e) =>
+                      setTranslationDraft({
+                        ...translationDraft,
+                        lines: translationDraft.lines.map((item) =>
+                          item.id === line.id
+                            ? { ...item, note: e.target.value }
+                            : item
+                        ),
+                      })
+                    }
+                    placeholder="Footnotes (1 per line)"
+                    className="rounded-lg border border-[#bfeede] px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.1"
+                    value={line.time}
+                    onChange={(e) =>
+                      setTranslationDraft({
+                        ...translationDraft,
+                        lines: translationDraft.lines.map((item) =>
+                          item.id === line.id
+                            ? { ...item, time: e.target.value }
+                            : item
+                        ),
+                      })
+                    }
+                    placeholder="Sec"
+                    className="rounded-lg border border-[#bfeede] px-2 py-1.5 font-mono text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#bfeede] pt-3">
+          <button
+            type="button"
+            onClick={() =>
+              setTranslationDraft({
+                ...translationDraft,
+                lines: [
+                  ...translationDraft.lines,
+                  {
+                    id: crypto.randomUUID(),
+                    jp: "",
+                    romaji: "",
+                    en: "",
+                    note: "",
+                    time: "",
+                  },
+                ],
+              })
+            }
+            className="inline-flex items-center gap-1 rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-xs font-bold text-[#0f3d33] hover:bg-[#daf9ef]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Add Line</span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setEditingTranslationId(null);
+                setTranslationDraft(null);
+              }}
+              className="rounded-lg border border-[#bfeede] bg-white px-3 py-1.5 text-xs font-bold text-[#4b635e] hover:bg-[#daf9ef]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => saveTranslationEdit(t.id)}
+              disabled={busyKey === `save-trans-${t.id}`}
+              className="inline-flex items-center gap-1.5 rounded-xl border-2 border-[#1e292b] bg-[#aaf2dc] px-4 py-1.5 text-xs font-extrabold text-[#0f3d33] shadow-[2px_2px_0px_#1e292b] hover:bg-[#95ead0] disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" />
+              <span>
+                {busyKey === `save-trans-${t.id}`
+                  ? "Saving..."
+                  : "Save Lyrics"}
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-8">
+      {/* Header */}
+      <section className="mint-card overflow-hidden rounded-2xl">
+        <div className="bg-mint-stripe h-2 w-full" aria-hidden="true" />
+        <div className="flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center sm:p-7">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-[#0f3d33] px-3 py-1 text-xs font-bold text-[#aaf2dc]">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Admin Console · {adminEmail}</span>
+            </div>
+            <h1 className="text-2xl font-extrabold tracking-tight text-[#1e292b]">
+              Moderation &amp; Archive Manager
+            </h1>
+            <p className="text-xs text-[#4b635e] sm:text-sm">
+              Approve or reject pending submissions, edit song metadata &amp;
+              lyrics, or delete entire songs.
+            </p>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2.5">
+            <div className="rounded-xl border border-[#eadb96] bg-[#fffbe6] px-3.5 py-2 text-center">
+              <div className="font-mono text-lg font-bold text-[#5e5018]">
+                {totalPendingCount}
+              </div>
+              <div className="font-mono text-[10px] font-bold uppercase text-[#5e5018]">
+                Pending
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-center">
+              <div className="font-mono text-lg font-bold text-[#0f3d33]">
+                {songs.length}
+              </div>
+              <div className="font-mono text-[10px] font-bold uppercase text-[#4b635e]">
+                Songs
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-center">
+              <div className="font-mono text-lg font-bold text-[#0f3d33]">
+                {translations.length}
+              </div>
+              <div className="font-mono text-[10px] font-bold uppercase text-[#4b635e]">
+                Lyrics
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {banner ? (
+        <div
+          role={banner.type === "error" ? "alert" : "status"}
+          className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-bold ${
+            banner.type === "error"
+              ? "border-rose-200 bg-rose-50 text-rose-800"
+              : "border-[#8fd7c1] bg-[#effbf7] text-[#0f3d33]"
+          }`}
+        >
+          <span className="inline-flex items-center gap-2">
+            {banner.type === "success" ? (
+              <CheckCircle2 className="h-4 w-4 text-[#0d7a61]" />
+            ) : (
+              <AlertTriangle className="h-4 w-4 text-rose-600" />
+            )}
+            <span>{banner.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            aria-label="Dismiss notification"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      ) : null}
+
+      {/* Tabs */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab("pending")}
+          className={`rounded-xl border px-4 py-2 text-xs font-bold transition-all sm:text-sm ${
+            activeTab === "pending"
+              ? "border-[#1e292b] bg-[#aaf2dc] text-[#0f3d33] shadow-[2px_2px_0px_#1e292b]"
+              : "border-[#bfeede] bg-white text-[#35524c] hover:bg-[#daf9ef]"
+          }`}
+        >
+          Pending Queue ({totalPendingCount})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("all")}
+          className={`rounded-xl border px-4 py-2 text-xs font-bold transition-all sm:text-sm ${
+            activeTab === "all"
+              ? "border-[#1e292b] bg-[#aaf2dc] text-[#0f3d33] shadow-[2px_2px_0px_#1e292b]"
+              : "border-[#bfeede] bg-white text-[#35524c] hover:bg-[#daf9ef]"
+          }`}
+        >
+          All Songs &amp; Lyrics ({songs.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("rejected")}
+          className={`rounded-xl border px-4 py-2 text-xs font-bold transition-all sm:text-sm ${
+            activeTab === "rejected"
+              ? "border-[#1e292b] bg-[#aaf2dc] text-[#0f3d33] shadow-[2px_2px_0px_#1e292b]"
+              : "border-[#bfeede] bg-white text-[#35524c] hover:bg-[#daf9ef]"
+          }`}
+        >
+          Rejected ({rejectedSongs.length + rejectedTranslations.length})
+        </button>
+      </div>
+
+      {/* TAB 1: PENDING QUEUE */}
+      {activeTab === "pending" ? (
+        <div className="space-y-6">
+          {totalPendingCount === 0 ? (
+            <div className="mint-card rounded-2xl border-dashed p-10 text-center">
+              <p className="text-base font-bold text-[#1e292b]">
+                Moderation queue is clear!
+              </p>
+              <p className="mt-1 text-sm text-[#4b635e]">
+                There are no pending song or lyric submissions right now.
+              </p>
+            </div>
+          ) : null}
+
+          {pendingSongs.length > 0 ? (
+            <section className="space-y-3">
+              <h2 className="text-sm font-extrabold uppercase tracking-wider text-[#0d7a61]">
+                Pending Songs ({pendingSongs.length})
+              </h2>
+              {pendingSongs.map((song) => {
+                const attached = translationsBySong.get(song.id) ?? [];
+                return (
+                  <div
+                    key={song.id}
+                    className="mint-card space-y-3 rounded-2xl p-5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <StatusBadge status={song.status} />
+                          <span className="font-mono text-xs text-[#4b635e]">
+                            /{song.slug}
+                          </span>
+                        </div>
+                        <h3 className="font-jp mt-1 text-lg font-extrabold text-[#1e292b]">
+                          {song.title_jp}
+                        </h3>
+                        <p className="text-sm font-semibold text-[#35524c]">
+                          {song.title_en ?? "—"} ·{" "}
+                          {song.producer ?? "Unknown producer"} ·{" "}
+                          {song.release_year ?? "No year"}
+                        </p>
+                        <p className="mt-1 text-xs text-[#4b635e]">
+                          Attached translations: {attached.length}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSongStatus(song.id, "approved", true)
+                          }
+                          disabled={busyKey === `song-status-${song.id}`}
+                          className="inline-flex items-center gap-1 rounded-xl border-2 border-[#1e292b] bg-[#aaf2dc] px-3 py-1.5 text-xs font-extrabold text-[#0f3d33] shadow-[2px_2px_0px_#1e292b] hover:bg-[#95ead0]"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          <span>Approve Song + Lyrics</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateSongStatus(song.id, "rejected")}
+                          disabled={busyKey === `song-status-${song.id}`}
+                          className="inline-flex items-center gap-1 rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800 hover:bg-rose-100"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          <span>Reject</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteSongId(song.id)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Delete Song</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {confirmDeleteSongId === song.id ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900">
+                        <span className="font-bold">
+                          Permanently delete &ldquo;{song.title_jp}&rdquo; and
+                          all {attached.length} linked translations?
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteSongId(null)}
+                            className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 font-bold text-zinc-700"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteEntireSong(song.id)}
+                            disabled={busyKey === `delete-song-${song.id}`}
+                            className="rounded-lg bg-rose-700 px-3 py-1 font-bold text-white hover:bg-rose-800"
+                          >
+                            Confirm Delete
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </section>
+          ) : null}
+
+          {pendingTranslations.length > 0 ? (
+            <section className="space-y-3">
+              <h2 className="text-sm font-extrabold uppercase tracking-wider text-[#0d7a61]">
+                Pending Translations ({pendingTranslations.length})
+              </h2>
+              {pendingTranslations.map((t) => {
+                const parentSong = songById.get(t.song_id);
+                const parsedLines = parseLyricLines(t.lines);
+                return (
+                  <div
+                    key={t.id}
+                    className="mint-card space-y-3 rounded-2xl p-5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <StatusBadge status={t.status} />
+                          <span className="text-xs font-bold text-[#0f3d33]">
+                            {t.version_label}
+                          </span>
+                          {t.translator_name ? (
+                            <span className="text-xs text-[#4b635e]">
+                              by {t.translator_name}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="font-jp mt-1 text-base font-extrabold text-[#1e292b]">
+                          Song: {parentSong?.title_jp ?? t.song_id}
+                          {parentSong?.status === "pending" ? (
+                            <span className="ml-2 font-mono text-[11px] font-normal text-[#5e5018]">
+                              (parent song also pending)
+                            </span>
+                          ) : null}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[#4b635e]">
+                          {parsedLines.length} lines · Preview:{" "}
+                          <span className="font-jp">
+                            {parsedLines[0]?.jp || parsedLines[0]?.en || "—"}
+                          </span>
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateTranslationStatus(t.id, "approved")
+                          }
+                          disabled={busyKey === `trans-status-${t.id}`}
+                          className="inline-flex items-center gap-1 rounded-xl border-2 border-[#1e292b] bg-[#aaf2dc] px-3 py-1.5 text-xs font-extrabold text-[#0f3d33] shadow-[2px_2px_0px_#1e292b] hover:bg-[#95ead0]"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          <span>Approve</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startEditTranslation(t)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-[#9adcc7] bg-white px-3 py-1.5 text-xs font-bold text-[#0f3d33] hover:bg-[#daf9ef]"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          <span>Edit Lyrics</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateTranslationStatus(t.id, "rejected")
+                          }
+                          disabled={busyKey === `trans-status-${t.id}`}
+                          className="inline-flex items-center gap-1 rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800 hover:bg-rose-100"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          <span>Reject</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {renderTranslationEditor(t)}
+                  </div>
+                );
+              })}
+            </section>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* TAB 2: ALL SONGS & LYRICS */}
+      {activeTab === "all" ? (
+        <div className="space-y-5">
+          <div className="mint-card flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#4b635e]" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter by title, slug, producer, or circle..."
+                className="w-full rounded-xl border border-[#9adcc7] bg-[#f5fdfb] py-2 pr-3 pl-9 text-sm text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:outline-none"
+              />
+            </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+              className="rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm font-semibold text-[#1e292b]"
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="approved">approved</option>
+              <option value="pending">pending</option>
+              <option value="rejected">rejected</option>
+            </select>
+          </div>
+
+          <div className="space-y-4">
+            {filteredSongs.map((song) => {
+              const songTranslations = translationsBySong.get(song.id) ?? [];
+              const isEditingThisSong =
+                editingSongId === song.id && songDraft !== null;
+
+              return (
+                <div
+                  key={song.id}
+                  className="mint-card space-y-4 rounded-2xl p-5 sm:p-6"
+                >
+                  <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusBadge status={song.status} />
+                        <span className="font-mono text-xs text-[#4b635e]">
+                          /{song.slug}
+                        </span>
+                        <Link
+                          href={`/songs/${song.slug}`}
+                          className="inline-flex items-center gap-1 text-xs font-bold text-[#0d7a61] hover:underline"
+                        >
+                          <span>View Page</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </Link>
+                      </div>
+                      <h3 className="font-jp text-xl font-extrabold text-[#1e292b]">
+                        {song.title_jp}
+                      </h3>
+                      <p className="text-sm font-semibold text-[#35524c]">
+                        {song.title_en ?? "—"} ·{" "}
+                        {song.producer ?? "No producer"} ·{" "}
+                        {song.circle ?? "No circle"} ·{" "}
+                        {song.release_year ?? "No year"}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isEditingThisSong
+                            ? (setEditingSongId(null), setSongDraft(null))
+                            : startEditSong(song)
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#9adcc7] bg-white px-3 py-1.5 text-xs font-bold text-[#0f3d33] hover:bg-[#daf9ef]"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        <span>
+                          {isEditingThisSong ? "Close Edit" : "Edit Song"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmDeleteSongId(
+                            confirmDeleteSongId === song.id ? null : song.id
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Delete Song</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {confirmDeleteSongId === song.id ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-900">
+                      <span className="font-bold">
+                        Permanently delete &ldquo;{song.title_jp}&rdquo; and
+                        all {songTranslations.length} attached translations?
+                        This cannot be undone.
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteSongId(null)}
+                          className="rounded-lg border border-stone-300 bg-white px-3 py-1 font-bold text-zinc-700"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteEntireSong(song.id)}
+                          disabled={busyKey === `delete-song-${song.id}`}
+                          className="rounded-lg bg-rose-700 px-3 py-1 font-bold text-white hover:bg-rose-800 disabled:opacity-50"
+                        >
+                          {busyKey === `delete-song-${song.id}`
+                            ? "Deleting..."
+                            : "Confirm Delete Entire Song"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {/* Edit Song Metadata Drawer */}
+                  {isEditingThisSong && songDraft ? (
+                    <div className="space-y-4 rounded-xl border-2 border-[#0d7a61] bg-[#f5fdfb] p-4">
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+                            Japanese Title *
+                          </label>
+                          <input
+                            type="text"
+                            value={songDraft.title_jp}
+                            onChange={(e) =>
+                              setSongDraft({
+                                ...songDraft,
+                                title_jp: e.target.value,
+                              })
+                            }
+                            className="font-jp w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+                            English Title
+                          </label>
+                          <input
+                            type="text"
+                            value={songDraft.title_en}
+                            onChange={(e) =>
+                              setSongDraft({
+                                ...songDraft,
+                                title_en: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+                            Romaji Title
+                          </label>
+                          <input
+                            type="text"
+                            value={songDraft.title_romaji}
+                            onChange={(e) =>
+                              setSongDraft({
+                                ...songDraft,
+                                title_romaji: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+                            Slug *
+                          </label>
+                          <input
+                            type="text"
+                            value={songDraft.slug}
+                            onChange={(e) =>
+                              setSongDraft({
+                                ...songDraft,
+                                slug: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 font-mono text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+                            Producer
+                          </label>
+                          <input
+                            type="text"
+                            value={songDraft.producer}
+                            onChange={(e) =>
+                              setSongDraft({
+                                ...songDraft,
+                                producer: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+                            Circle
+                          </label>
+                          <input
+                            type="text"
+                            value={songDraft.circle}
+                            onChange={(e) =>
+                              setSongDraft({
+                                ...songDraft,
+                                circle: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+                            Release Year
+                          </label>
+                          <input
+                            type="number"
+                            min={1990}
+                            max={2100}
+                            value={songDraft.release_year}
+                            onChange={(e) =>
+                              setSongDraft({
+                                ...songDraft,
+                                release_year: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 font-mono text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+                            YouTube URL
+                          </label>
+                          <input
+                            type="url"
+                            value={songDraft.youtube_url}
+                            onChange={(e) =>
+                              setSongDraft({
+                                ...songDraft,
+                                youtube_url: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+                            Status
+                          </label>
+                          <select
+                            value={songDraft.status}
+                            onChange={(e) =>
+                              setSongDraft({
+                                ...songDraft,
+                                status: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm font-semibold"
+                          >
+                            <option value="approved">approved</option>
+                            <option value="pending">pending</option>
+                            <option value="rejected">rejected</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingSongId(null);
+                            setSongDraft(null);
+                          }}
+                          className="rounded-lg border border-[#bfeede] bg-white px-3 py-1.5 text-xs font-bold text-[#4b635e]"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => saveSongEdit(song.id)}
+                          disabled={busyKey === `save-song-${song.id}`}
+                          className="inline-flex items-center gap-1.5 rounded-xl border-2 border-[#1e292b] bg-[#aaf2dc] px-4 py-1.5 text-xs font-extrabold text-[#0f3d33] shadow-[2px_2px_0px_#1e292b] hover:bg-[#95ead0]"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          <span>
+                            {busyKey === `save-song-${song.id}`
+                              ? "Saving..."
+                              : "Save Song Metadata"}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {/* Attached Translations */}
+                  <div className="space-y-2.5 border-t border-[#e3f8f1] pt-3">
+                    <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#0d7a61]">
+                      Translations ({songTranslations.length})
+                    </p>
+
+                    {songTranslations.length === 0 ? (
+                      <p className="text-xs text-[#4b635e]">
+                        No translations attached to this song.
+                      </p>
+                    ) : (
+                      songTranslations.map((t) => {
+                        const lineCount = parseLyricLines(t.lines).length;
+                        return (
+                          <div
+                            key={t.id}
+                            className="rounded-xl border border-[#bfeede] bg-[#f5fdfb] p-3.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <StatusBadge status={t.status} />
+                                <span className="font-bold text-[#1e292b]">
+                                  {t.version_label}
+                                </span>
+                                {t.translator_name ? (
+                                  <span className="text-[#4b635e]">
+                                    — {t.translator_name}
+                                  </span>
+                                ) : null}
+                                <span className="rounded bg-white px-2 py-0.5 font-mono text-[11px] text-[#0d7a61] ring-1 ring-[#bfeede]">
+                                  {lineCount} lines
+                                </span>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {t.status !== "approved" ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateTranslationStatus(t.id, "approved")
+                                    }
+                                    className="rounded-lg bg-[#aaf2dc] px-2.5 py-1 text-xs font-bold text-[#0f3d33] hover:bg-[#95ead0]"
+                                  >
+                                    Approve
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  onClick={() => startEditTranslation(t)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[#9adcc7] bg-white px-2.5 py-1 text-xs font-bold text-[#0f3d33] hover:bg-[#daf9ef]"
+                                >
+                                  <Edit3 className="h-3 w-3" />
+                                  <span>Edit Lyrics</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmDeleteTranslationId(
+                                      confirmDeleteTranslationId === t.id
+                                        ? null
+                                        : t.id
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-xs font-bold text-rose-700 hover:bg-rose-50"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  <span>Delete</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            {confirmDeleteTranslationId === t.id ? (
+                              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900">
+                                <span className="font-bold">
+                                  Delete &ldquo;{t.version_label}&rdquo;
+                                  translation?
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setConfirmDeleteTranslationId(null)
+                                    }
+                                    className="rounded border border-stone-300 bg-white px-2 py-0.5 font-bold text-zinc-700"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => deleteTranslation(t.id)}
+                                    className="rounded bg-rose-700 px-2.5 py-0.5 font-bold text-white"
+                                  >
+                                    Confirm
+                                  </button>
+                                </div>
+                              </div>
+                            ) : null}
+
+                            {renderTranslationEditor(t)}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {/* TAB 3: REJECTED */}
+      {activeTab === "rejected" ? (
+        <div className="space-y-4">
+          {rejectedSongs.length === 0 && rejectedTranslations.length === 0 ? (
+            <div className="mint-card rounded-2xl border-dashed p-10 text-center">
+              <p className="text-base font-bold text-[#1e292b]">
+                No rejected items
+              </p>
+            </div>
+          ) : null}
+
+          {rejectedSongs.map((song) => (
+            <div
+              key={song.id}
+              className="mint-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-5"
+            >
+              <div>
+                <StatusBadge status={song.status} />
+                <p className="font-jp mt-1 text-base font-extrabold text-[#1e292b]">
+                  {song.title_jp} ({song.slug})
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => updateSongStatus(song.id, "approved")}
+                  className="rounded-xl bg-[#aaf2dc] px-3 py-1.5 text-xs font-bold text-[#0f3d33]"
+                >
+                  Restore &amp; Approve
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deleteEntireSong(song.id)}
+                  className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800"
+                >
+                  Delete Permanently
+                </button>
+              </div>
+            </div>
+          ))}
+
+          {rejectedTranslations.map((t) => {
+            const parentSong = songById.get(t.song_id);
+            return (
+              <div
+                key={t.id}
+                className="mint-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-5"
+              >
+                <div>
+                  <StatusBadge status={t.status} />
+                  <p className="mt-1 text-sm font-bold text-[#1e292b]">
+                    {t.version_label} — {parentSong?.title_jp ?? t.song_id}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => updateTranslationStatus(t.id, "approved")}
+                    className="rounded-xl bg-[#aaf2dc] px-3 py-1.5 text-xs font-bold text-[#0f3d33]"
+                  >
+                    Restore &amp; Approve
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteTranslation(t.id)}
+                    className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800"
+                  >
+                    Delete Permanently
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}

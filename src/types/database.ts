@@ -35,7 +35,7 @@ export type Database = {
           slug: string;
           status?: string;
           title_en?: string | null;
-          title_jp: string;
+          title_jp?: string;
           title_romaji?: string | null;
           youtube_url?: string | null;
         };
@@ -48,7 +48,7 @@ export type Database = {
           slug?: string;
           status?: string;
           title_en?: string | null;
-          title_jp: string;
+          title_jp?: string;
           title_romaji?: string | null;
           youtube_url?: string | null;
         };
@@ -68,7 +68,7 @@ export type Database = {
           created_at?: string;
           id?: string;
           lines?: NonNullable<Json>;
-          song_id: string;
+          song_id?: string;
           status?: string;
           translator_name?: string | null;
           version_label?: string;

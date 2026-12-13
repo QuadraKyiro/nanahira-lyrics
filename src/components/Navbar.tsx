@@ -3,12 +3,20 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Heart, LogOut, Music2, PlusCircle, UserCheck } from "lucide-react";
+import {
+  Heart,
+  LogOut,
+  Music2,
+  PlusCircle,
+  ShieldCheck,
+  UserCheck,
+} from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 export function Navbar() {
   const pathname = usePathname();
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
@@ -18,6 +26,7 @@ export function Navbar() {
     supabase.auth.getUser().then(({ data }) => {
       if (active) {
         setUserEmail(data.user?.email ?? null);
+        setIsAdmin(data.user?.app_metadata?.role === "admin");
       }
     });
 
@@ -25,6 +34,7 @@ export function Navbar() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       setUserEmail(session?.user?.email ?? null);
+      setIsAdmin(session?.user?.app_metadata?.role === "admin");
     });
 
     return () => {
@@ -39,6 +49,7 @@ export function Navbar() {
       const supabase = createClient();
       await supabase.auth.signOut();
       setUserEmail(null);
+      setIsAdmin(false);
     } finally {
       setSigningOut(false);
     }
@@ -47,6 +58,7 @@ export function Navbar() {
   const isDirectoryActive = pathname === "/" || pathname.startsWith("/songs");
   const isCreditsActive = pathname.startsWith("/credits");
   const isSubmitActive = pathname.startsWith("/submit");
+  const isAdminActive = pathname.startsWith("/admin");
 
   return (
     <header className="sticky top-0 z-50 border-b border-[#bfeede] bg-[#f5fdfb]/95 backdrop-blur-md">
@@ -106,6 +118,20 @@ export function Navbar() {
             <PlusCircle className="h-3.5 w-3.5" />
             <span>Submit</span>
           </Link>
+
+          {isAdmin ? (
+            <Link
+              href="/admin"
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-bold transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0d7a61] ${
+                isAdminActive
+                  ? "border border-[#1e292b] bg-[#0f3d33] text-[#aaf2dc] shadow-[2px_2px_0px_#aaf2dc]"
+                  : "border border-[#1e292b]/25 bg-[#dff9f0] text-[#0f3d33] hover:bg-[#aaf2dc]"
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Admin</span>
+            </Link>
+          ) : null}
 
           {userEmail ? (
             <div className="ml-1 hidden items-center gap-2 border-l border-[#bfeede] pl-3 sm:flex">

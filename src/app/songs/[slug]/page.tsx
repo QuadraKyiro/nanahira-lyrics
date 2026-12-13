@@ -5,10 +5,12 @@ import {
   Calendar,
   Disc3,
   PlusCircle,
+  ShieldCheck,
   Tag,
   Video,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { getServerAuthState } from "@/lib/supabase/admin";
 import { getYouTubeVideoId } from "@/lib/youtube";
 import { LyricsViewer } from "@/components/LyricsViewer";
 
@@ -21,12 +23,14 @@ interface SongDetailPageProps {
 export default async function SongDetailPage({ params }: SongDetailPageProps) {
   const { slug } = await params;
   const supabase = await createClient();
+  const { isAdmin } = await getServerAuthState(supabase);
 
-  const { data: song, error: songError } = await supabase
-    .from("songs")
-    .select("*")
-    .eq("slug", slug)
-    .maybeSingle();
+  let songQuery = supabase.from("songs").select("*").eq("slug", slug);
+  if (!isAdmin) {
+    songQuery = songQuery.eq("status", "approved");
+  }
+
+  const { data: song, error: songError } = await songQuery.maybeSingle();
 
   if (songError) {
     return (
@@ -41,11 +45,16 @@ export default async function SongDetailPage({ params }: SongDetailPageProps) {
     notFound();
   }
 
-  const { data: translations } = await supabase
+  let translationsQuery = supabase
     .from("translations")
     .select("*")
     .eq("song_id", song.id)
     .order("created_at", { ascending: true });
+  if (!isAdmin) {
+    translationsQuery = translationsQuery.eq("status", "approved");
+  }
+
+  const { data: translations } = await translationsQuery;
 
   const hasVideo = Boolean(getYouTubeVideoId(song.youtube_url));
   const displayTitle = song.title_en || song.title_jp;
@@ -63,6 +72,15 @@ export default async function SongDetailPage({ params }: SongDetailPageProps) {
         </Link>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isAdmin ? (
+            <Link
+              href={`/admin?song=${encodeURIComponent(song.id)}`}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#1e292b] bg-[#0f3d33] px-3.5 py-2 text-xs font-bold text-[#aaf2dc] hover:bg-[#175548]"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Edit in Admin</span>
+            </Link>
+          ) : null}
           {hasVideo ? (
             <a
               href="#video-player"
@@ -81,6 +99,14 @@ export default async function SongDetailPage({ params }: SongDetailPageProps) {
           </Link>
         </div>
       </div>
+
+      {isAdmin && song.status !== "approved" ? (
+        <div className="rounded-2xl border border-[#eadb96] bg-[#fffbe6] px-4 py-3 text-xs font-bold text-[#5e5018]">
+          Admin Preview: This song currently has status{" "}
+          <code className="font-mono uppercase">{song.status}</code> and is
+          hidden from public visitors.
+        </div>
+      ) : null}
 
       {/* Song Header Card */}
       <section className="mint-card overflow-hidden rounded-2xl">
@@ -138,6 +164,7 @@ export default async function SongDetailPage({ params }: SongDetailPageProps) {
         songTitle={displayTitle}
         youtubeUrl={song.youtube_url}
         translations={translations ?? []}
+        isAdmin={isAdmin}
       />
     </div>
   );

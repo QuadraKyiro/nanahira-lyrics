@@ -1,25 +1,29 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Check,
+  CheckCircle2,
   Clock,
   Columns2,
-  Copy,
   Languages,
   MessageSquareText,
   PlusCircle,
   RotateCcw,
   Rows3,
+  Save,
+  ShieldCheck,
   Sparkles,
   Timer,
   Video,
   X,
 } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
 import {
   parseFootnotes,
   parseLyricLines,
+  type Json,
   type TranslationRow,
 } from "@/types/database";
 import { formatTimestamp, getYouTubeVideoId } from "@/lib/youtube";
@@ -33,6 +37,7 @@ interface LyricsViewerProps {
   songTitle: string;
   youtubeUrl: string | null;
   translations: TranslationRow[];
+  isAdmin: boolean;
 }
 
 type ViewMode = "stacked" | "side-by-side";
@@ -43,7 +48,10 @@ export function LyricsViewer({
   songTitle,
   youtubeUrl,
   translations,
+  isAdmin: initialIsAdmin,
 }: LyricsViewerProps) {
+  const router = useRouter();
+  const [isAdmin, setIsAdmin] = useState(initialIsAdmin);
   const [selectedTranslationId, setSelectedTranslationId] = useState<string>(
     translations[0]?.id ?? ""
   );
@@ -60,12 +68,37 @@ export function LyricsViewer({
   const [duration, setDuration] = useState(0);
   const [seekRequest, setSeekRequest] = useState<SeekRequest | null>(null);
   const [autoScroll, setAutoScroll] = useState(true);
+
+  // Admin-only sync studio state
   const [syncMode, setSyncMode] = useState(false);
   const [customTimings, setCustomTimings] = useState<TimingMap>({});
+  const [savedTimingsOverride, setSavedTimingsOverride] = useState<
+    Record<string, TimingMap>
+  >({});
   const [syncCursor, setSyncCursor] = useState(0);
-  const [copiedSyncJson, setCopiedSyncJson] = useState(false);
+  const [savingSync, setSavingSync] = useState(false);
+  const [syncSaveStatus, setSyncSaveStatus] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
   const lineRefs = useRef<Record<number, HTMLDivElement | null>>({});
+
+  // Keep admin UI state in sync if the user signs in/out in another tab or Navbar
+  useEffect(() => {
+    const supabase = createClient();
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      const nextAdmin = session?.user?.app_metadata?.role === "admin";
+      setIsAdmin(nextAdmin);
+      if (!nextAdmin) {
+        setSyncMode(false);
+        setCustomTimings({});
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, []);
 
   const activeTranslation = useMemo(
     () =>
@@ -80,11 +113,12 @@ export function LyricsViewer({
     [activeTranslation]
   );
 
-  const storageKey = activeTranslation
-    ? `nanahira-sync:${songSlug}:${activeTranslation.id}`
-    : null;
+  const storageKey =
+    isAdmin && activeTranslation
+      ? `nanahira-sync:${songSlug}:${activeTranslation.id}`
+      : null;
 
-  // Load saved local timings for the active translation
+  // Load saved admin draft timings only when signed in as admin
   useEffect(() => {
     if (!storageKey || typeof window === "undefined") {
       setCustomTimings({});
@@ -110,10 +144,12 @@ export function LyricsViewer({
       setCustomTimings({});
     }
     setSyncCursor(0);
+    setSyncSaveStatus(null);
   }, [storageKey]);
 
   function persistTimings(next: TimingMap) {
     setCustomTimings(next);
+    setSyncSaveStatus(null);
     if (storageKey && typeof window !== "undefined") {
       try {
         if (Object.keys(next).length === 0) {
@@ -127,18 +163,24 @@ export function LyricsViewer({
     }
   }
 
-  // Merge DB `time` with local sync overrides
+  // Merge DB `time` with any just-saved override and admin draft timings
   const effectiveTimings = useMemo(() => {
     const map: TimingMap = {};
+    const savedOverride = activeTranslation
+      ? savedTimingsOverride[activeTranslation.id]
+      : undefined;
+
     for (const entry of lines) {
-      if (typeof customTimings[entry.line] === "number") {
+      if (isAdmin && typeof customTimings[entry.line] === "number") {
         map[entry.line] = customTimings[entry.line];
+      } else if (savedOverride && typeof savedOverride[entry.line] === "number") {
+        map[entry.line] = savedOverride[entry.line];
       } else if (typeof entry.time === "number") {
         map[entry.line] = entry.time;
       }
     }
     return map;
-  }, [lines, customTimings]);
+  }, [lines, isAdmin, customTimings, activeTranslation, savedTimingsOverride]);
 
   const timedEntries = useMemo(
     () =>
@@ -183,7 +225,7 @@ export function LyricsViewer({
   }, [activeSyncedLine, autoScroll, isPlaying]);
 
   const stampNextLine = useCallback(() => {
-    if (lines.length === 0) {
+    if (!isAdmin || lines.length === 0) {
       return;
     }
     const target = lines[Math.min(syncCursor, lines.length - 1)];
@@ -194,11 +236,11 @@ export function LyricsViewer({
     const next = { ...customTimings, [target.line]: rounded };
     persistTimings(next);
     setSyncCursor((prev) => Math.min(prev + 1, lines.length - 1));
-  }, [lines, syncCursor, currentTime, customTimings]);
+  }, [isAdmin, lines, syncCursor, currentTime, customTimings]);
 
-  // Keyboard shortcut (Space) when Sync Mode is active
+  // Keyboard shortcut (Space) when Admin Sync Mode is active
   useEffect(() => {
-    if (!syncMode) {
+    if (!isAdmin || !syncMode) {
       return;
     }
     function handleKeyDown(e: KeyboardEvent) {
@@ -218,7 +260,7 @@ export function LyricsViewer({
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [syncMode, stampNextLine]);
+  }, [isAdmin, syncMode, stampNextLine]);
 
   // Close footnote popover on Escape or outside click
   useEffect(() => {
@@ -267,7 +309,7 @@ export function LyricsViewer({
   }
 
   function handleEstimateTimings() {
-    if (lines.length === 0) {
+    if (!isAdmin || lines.length === 0) {
       return;
     }
     const span = duration > 20 ? duration - 6 : lines.length * 4.5;
@@ -281,6 +323,9 @@ export function LyricsViewer({
   }
 
   function handleUndoLastStamp() {
+    if (!isAdmin) {
+      return;
+    }
     const prevIdx = Math.max(0, syncCursor - 1);
     const target = lines[prevIdx];
     if (!target) {
@@ -292,19 +337,53 @@ export function LyricsViewer({
     setSyncCursor(prevIdx);
   }
 
-  async function handleCopySyncedJson() {
-    const payload = lines.map((entry) => ({
-      ...entry,
-      ...(typeof effectiveTimings[entry.line] === "number"
-        ? { time: effectiveTimings[entry.line] }
-        : {}),
-    }));
+  async function handleSaveSyncToDatabase() {
+    if (!isAdmin || !activeTranslation) {
+      return;
+    }
+
+    setSavingSync(true);
+    setSyncSaveStatus(null);
     try {
-      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
-      setCopiedSyncJson(true);
-      window.setTimeout(() => setCopiedSyncJson(false), 2000);
-    } catch {
-      // Ignore clipboard failures
+      const updatedLines = lines.map((entry) => {
+        const timeValue = effectiveTimings[entry.line];
+        return {
+          line: entry.line,
+          jp: entry.jp,
+          romaji: entry.romaji,
+          en: entry.en,
+          ...(entry.note ? { note: entry.note } : {}),
+          ...(typeof timeValue === "number" ? { time: timeValue } : {}),
+        };
+      });
+
+      const supabase = createClient();
+      const { error } = await supabase
+        .from("translations")
+        .update({ lines: updatedLines as unknown as NonNullable<Json> })
+        .eq("id", activeTranslation.id);
+
+      if (error) {
+        setSyncSaveStatus({
+          type: "error",
+          text: `Failed to save sync: ${error.message}`,
+        });
+        return;
+      }
+
+      const savedSnapshot: TimingMap = { ...effectiveTimings };
+      setSavedTimingsOverride((prev) => ({
+        ...prev,
+        [activeTranslation.id]: savedSnapshot,
+      }));
+      persistTimings({});
+      setSyncSaveStatus({
+        type: "success",
+        text: `Saved ${timedEntries.length} synced line timestamps to Supabase!`,
+      });
+      router.refresh();
+    } finally {
+      setSavingSync(false);
     }
   }
 
@@ -338,7 +417,7 @@ export function LyricsViewer({
 
   return (
     <div className="space-y-6">
-      {/* Dedicated Linked YouTube Video & Lyric Sync Section */}
+      {/* Dedicated Linked YouTube Video Section */}
       {videoId && youtubeUrl ? (
         <section
           id="video-player"
@@ -361,53 +440,66 @@ export function LyricsViewer({
               }}
             />
 
-            {/* Lyric Sync Control Panel */}
+            {/* Right Panel: Public Playback Info OR Admin Sync Studio */}
             <div className="flex flex-col justify-between gap-4 rounded-xl border border-[#bfeede] bg-[#f5fdfb] p-4">
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#0d7a61]">
                     <Video className="h-4 w-4" />
-                    <span>Linked YouTube &amp; Lyric Sync</span>
+                    <span>Linked YouTube Video</span>
                   </div>
-                  <span className="rounded-full bg-[#aaf2dc] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#0f3d33]">
-                    {timedEntries.length}/{lines.length} synced
-                  </span>
+                  {timedEntries.length > 0 ? (
+                    <span className="rounded-full bg-[#aaf2dc] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#0f3d33]">
+                      {timedEntries.length}/{lines.length} synced
+                    </span>
+                  ) : null}
                 </div>
 
                 <p className="text-xs leading-relaxed text-[#35524c]">
                   {timedEntries.length > 0
                     ? "Lyrics highlight automatically while the video plays. Click any line's timestamp pill to jump straight to that moment."
-                    : "No timestamps are saved for this track yet. Turn on Sync Mode to tap along as the video plays, or estimate starter timings."}
+                    : isAdmin
+                      ? "No timestamps are saved on this translation yet. Use Admin Sync Studio below to stamp timings and save them for all visitors."
+                      : "Watch the linked video directly alongside the lyrics below."}
                 </p>
 
-                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#1e292b] select-none">
-                  <input
-                    type="checkbox"
-                    checked={autoScroll}
-                    onChange={(e) => setAutoScroll(e.target.checked)}
-                    className="h-4 w-4 rounded border-[#8fd7c1] accent-[#0d7a61]"
-                  />
-                  <span>Auto-scroll active line while playing</span>
-                </label>
+                {timedEntries.length > 0 ? (
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#1e292b] select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoScroll}
+                      onChange={(e) => setAutoScroll(e.target.checked)}
+                      className="h-4 w-4 rounded border-[#8fd7c1] accent-[#0d7a61]"
+                    />
+                    <span>Auto-scroll active line while playing</span>
+                  </label>
+                ) : null}
               </div>
 
-              <div className="space-y-2.5 border-t border-[#bfeede] pt-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSyncMode((prev) => !prev)}
-                    aria-pressed={syncMode}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-all ${
-                      syncMode
-                        ? "border-[#1e292b] bg-[#aaf2dc] text-[#0f3d33] shadow-[2px_2px_0px_#1e292b]"
-                        : "border-[#9adcc7] bg-white text-[#0f3d33] hover:bg-[#daf9ef]"
-                    }`}
-                  >
-                    <Timer className="h-3.5 w-3.5" />
-                    <span>{syncMode ? "Exit Sync Mode" : "Live Sync Mode"}</span>
-                  </button>
+              {isAdmin ? (
+                <div className="space-y-3 border-t border-[#bfeede] pt-3">
+                  <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#0f3d33]">
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#0d7a61]" />
+                    <span>Admin Sync Studio</span>
+                  </div>
 
-                  {timedEntries.length === 0 ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSyncMode((prev) => !prev)}
+                      aria-pressed={syncMode}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-all ${
+                        syncMode
+                          ? "border-[#1e292b] bg-[#aaf2dc] text-[#0f3d33] shadow-[2px_2px_0px_#1e292b]"
+                          : "border-[#9adcc7] bg-white text-[#0f3d33] hover:bg-[#daf9ef]"
+                      }`}
+                    >
+                      <Timer className="h-3.5 w-3.5" />
+                      <span>
+                        {syncMode ? "Exit Sync Mode" : "Live Sync Mode"}
+                      </span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={handleEstimateTimings}
@@ -416,72 +508,85 @@ export function LyricsViewer({
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>Estimate Timings</span>
                     </button>
-                  ) : null}
-                </div>
-
-                {syncMode ? (
-                  <div className="space-y-2 rounded-xl border border-[#8fd7c1] bg-white p-3">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-[#0f3d33]">
-                        Next: Line {lines[syncCursor]?.line ?? 1}
-                      </span>
-                      <span className="font-mono text-[#0d7a61]">
-                        Press Space or click Stamp
-                      </span>
-                    </div>
-                    <p className="font-jp truncate text-xs text-[#35524c]">
-                      {lines[syncCursor]?.jp || lines[syncCursor]?.en}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={stampNextLine}
-                        className="rounded-lg border border-[#1e292b] bg-[#aaf2dc] px-3 py-1 text-xs font-bold text-[#0f3d33] shadow-[2px_2px_0px_#1e292b] active:translate-y-0.5"
-                      >
-                        Stamp Line {lines[syncCursor]?.line ?? 1} (
-                        {formatTimestamp(currentTime)})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleUndoLastStamp}
-                        className="rounded-lg border border-[#bfeede] bg-[#f5fdfb] px-2.5 py-1 text-xs font-semibold text-[#35524c] hover:bg-[#daf9ef]"
-                      >
-                        Undo
-                      </button>
-                    </div>
                   </div>
-                ) : null}
 
-                {Object.keys(customTimings).length > 0 ? (
+                  {syncMode ? (
+                    <div className="space-y-2 rounded-xl border border-[#8fd7c1] bg-white p-3">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-[#0f3d33]">
+                          Next: Line {lines[syncCursor]?.line ?? 1}
+                        </span>
+                        <span className="font-mono text-[#0d7a61]">
+                          Space or Stamp
+                        </span>
+                      </div>
+                      <p className="font-jp truncate text-xs text-[#35524c]">
+                        {lines[syncCursor]?.jp || lines[syncCursor]?.en}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={stampNextLine}
+                          className="rounded-lg border border-[#1e292b] bg-[#aaf2dc] px-3 py-1 text-xs font-bold text-[#0f3d33] shadow-[2px_2px_0px_#1e292b] active:translate-y-0.5"
+                        >
+                          Stamp Line {lines[syncCursor]?.line ?? 1} (
+                          {formatTimestamp(currentTime)})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleUndoLastStamp}
+                          className="rounded-lg border border-[#bfeede] bg-[#f5fdfb] px-2.5 py-1 text-xs font-semibold text-[#35524c] hover:bg-[#daf9ef]"
+                        >
+                          Undo
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={handleCopySyncedJson}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#9adcc7] bg-white px-2.5 py-1 text-[11px] font-bold text-[#0f3d33] hover:bg-[#daf9ef]"
+                      onClick={handleSaveSyncToDatabase}
+                      disabled={savingSync}
+                      className="inline-flex items-center gap-1.5 rounded-xl border-2 border-[#1e292b] bg-[#aaf2dc] px-3.5 py-1.5 text-xs font-extrabold text-[#0f3d33] shadow-[2px_2px_0px_#1e292b] hover:bg-[#95ead0] disabled:opacity-50"
                     >
-                      {copiedSyncJson ? (
-                        <Check className="h-3 w-3 text-[#0d7a61]" />
-                      ) : (
-                        <Copy className="h-3 w-3" />
-                      )}
+                      <Save className="h-3.5 w-3.5" />
                       <span>
-                        {copiedSyncJson ? "Copied JSON!" : "Copy Timed JSON"}
+                        {savingSync ? "Saving..." : "Save Sync to Database"}
                       </span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        persistTimings({});
-                        setSyncCursor(0);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#bfeede] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#4b635e] hover:bg-[#daf9ef]"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      <span>Clear Local Timings</span>
-                    </button>
+
+                    {Object.keys(customTimings).length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          persistTimings({});
+                          setSyncCursor(0);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#bfeede] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#4b635e] hover:bg-[#daf9ef]"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Discard Draft</span>
+                      </button>
+                    ) : null}
                   </div>
-                ) : null}
-              </div>
+
+                  {syncSaveStatus ? (
+                    <p
+                      className={`inline-flex items-center gap-1.5 text-xs font-bold ${
+                        syncSaveStatus.type === "error"
+                          ? "text-amber-800"
+                          : "text-[#0d7a61]"
+                      }`}
+                    >
+                      {syncSaveStatus.type === "success" ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      ) : null}
+                      <span>{syncSaveStatus.text}</span>
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </div>
         </section>
@@ -663,7 +768,7 @@ export function LyricsViewer({
                         <Clock className="h-2.5 w-2.5" />
                         <span>{formatTimestamp(lineTime)}</span>
                       </button>
-                    ) : syncMode && videoId ? (
+                    ) : isAdmin && syncMode && videoId ? (
                       <button
                         type="button"
                         onClick={() => {

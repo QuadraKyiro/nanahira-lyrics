@@ -10,9 +10,10 @@ export default async function HomePage() {
     supabase
       .from("songs")
       .select("*")
+      .eq("status", "approved")
       .order("release_year", { ascending: false, nullsFirst: false })
       .order("title_en", { ascending: true }),
-    supabase.from("translations").select("song_id"),
+    supabase.from("translations").select("song_id").eq("status", "approved"),
   ]);
 
   if (songsResult.error) {
