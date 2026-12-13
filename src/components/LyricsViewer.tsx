@@ -4,11 +4,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  BookOpen,
   Check,
   CheckCircle2,
   Clock,
   Columns2,
   Copy,
+  ExternalLink,
   FileText,
   Languages,
   Layers,
@@ -19,6 +21,7 @@ import {
   ShieldCheck,
   Sparkles,
   Timer,
+  UserCheck,
   Video,
   X,
 } from "lucide-react";
@@ -29,7 +32,11 @@ import {
   type Json,
   type TranslationRow,
 } from "@/types/database";
-import { formatTimestamp, getYouTubeVideoId } from "@/lib/youtube";
+import {
+  formatTimestamp,
+  getSafeExternalUrl,
+  getYouTubeVideoId,
+} from "@/lib/youtube";
 import {
   YouTubeSyncPlayer,
   type SeekRequest,
@@ -816,6 +823,74 @@ export function LyricsViewer({
             })}
           </div>
         </div>
+
+        {/* Prominent Translation Credits & Source Banner */}
+        {activeTranslation ? (() => {
+          const safeTranslatorUrl = getSafeExternalUrl(
+            activeTranslation.translator_url
+          );
+          const safeSourceUrl = getSafeExternalUrl(
+            activeTranslation.source_url
+          );
+          const translatorLabel =
+            activeTranslation.translator_name?.trim() || "Community Contributor";
+
+          return (
+            <div
+              aria-label="Translation Credits"
+              className="mint-card flex flex-col justify-between gap-3 rounded-2xl bg-[#effbf7]/90 px-5 py-3.5 sm:flex-row sm:items-center"
+            >
+              <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#8fd7c1] bg-[#aaf2dc] text-[#0f3d33]">
+                  <UserCheck className="h-4 w-4" />
+                </span>
+                <span className="font-bold uppercase tracking-wider text-[#0d7a61]">
+                  Translation Credits:
+                </span>
+                {safeTranslatorUrl ? (
+                  <a
+                    href={safeTranslatorUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#1e292b]/20 bg-white px-2.5 py-1 text-sm font-extrabold text-[#0f3d33] shadow-[2px_2px_0px_#aaf2dc] hover:bg-[#aaf2dc]"
+                  >
+                    <span>{translatorLabel}</span>
+                    <ExternalLink className="h-3.5 w-3.5 text-[#0d7a61]" />
+                  </a>
+                ) : (
+                  <span className="rounded-lg border border-[#bfeede] bg-white px-2.5 py-1 text-sm font-extrabold text-[#1e292b]">
+                    {translatorLabel}
+                  </span>
+                )}
+                <span className="rounded-md bg-[#eef0ff] px-2 py-0.5 font-mono text-[11px] font-bold text-[#373b78] ring-1 ring-[#c8cdfa]">
+                  {activeTranslation.song_version || "Full"} ·{" "}
+                  {activeTranslation.version_label}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {safeSourceUrl ? (
+                  <a
+                    href={safeSourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#9adcc7] bg-white px-2.5 py-1 font-bold text-[#0f3d33] hover:bg-[#aaf2dc]"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 text-[#0d7a61]" />
+                    <span>Source</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                ) : null}
+                <Link
+                  href="/credits"
+                  className="font-bold text-[#0d7a61] hover:underline"
+                >
+                  All Credits →
+                </Link>
+              </div>
+            </div>
+          );
+        })() : null}
 
         {/* Side-by-side View */}
         {viewMode === "side-by-side" ? (

@@ -15,6 +15,22 @@ export const SONG_VERSION_PRESETS = [
   "Remix",
 ] as const;
 
+export const RHYTHM_GAME_PRESETS = [
+  "beatmania IIDX",
+  "SOUND VOLTEX",
+  "DanceDanceRevolution",
+  "pop'n music",
+  "jubeat",
+  "BeatStream",
+  "GITADORA",
+  "CHUNITHM",
+  "maimai",
+  "O.N.G.E.K.I.",
+  "Arcaea",
+  "WACCA",
+  "MUSECA",
+] as const;
+
 export type Database = {
   __InternalSupabase: {
     PostgrestVersion: "17.1";
@@ -72,6 +88,7 @@ export type Database = {
           banner_url: string | null;
           circle: string | null;
           created_at: string;
+          games: string[];
           id: string;
           producer: string | null;
           release_year: number | null;
@@ -87,6 +104,7 @@ export type Database = {
           banner_url?: string | null;
           circle?: string | null;
           created_at?: string;
+          games?: string[];
           id?: string;
           producer?: string | null;
           release_year?: number | null;
@@ -102,6 +120,7 @@ export type Database = {
           banner_url?: string | null;
           circle?: string | null;
           created_at?: string;
+          games?: string[];
           id?: string;
           producer?: string | null;
           release_year?: number | null;
@@ -129,8 +148,10 @@ export type Database = {
           lines: NonNullable<Json>;
           song_id: string;
           song_version: string;
+          source_url: string | null;
           status: string;
           translator_name: string | null;
+          translator_url: string | null;
           version_label: string;
           youtube_url: string | null;
         };
@@ -140,8 +161,10 @@ export type Database = {
           lines?: NonNullable<Json>;
           song_id: string;
           song_version?: string;
+          source_url?: string | null;
           status?: string;
           translator_name?: string | null;
+          translator_url?: string | null;
           version_label?: string;
           youtube_url?: string | null;
         };
@@ -151,8 +174,10 @@ export type Database = {
           lines?: NonNullable<Json>;
           song_id?: string;
           song_version?: string;
+          source_url?: string | null;
           status?: string;
           translator_name?: string | null;
+          translator_url?: string | null;
           version_label?: string;
           youtube_url?: string | null;
         };
@@ -193,6 +218,22 @@ export interface LyricLine {
   en: string;
   note?: string;
   time?: number;
+}
+
+/**
+ * Parses a comma- or newline-separated list of game titles into unique trimmed entries.
+ */
+export function parseGamesInput(raw: string): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of raw.split(/[\r\n,]+/)) {
+    const trimmed = part.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      result.push(trimmed);
+    }
+  }
+  return result;
 }
 
 /**

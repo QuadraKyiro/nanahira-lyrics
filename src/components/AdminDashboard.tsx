@@ -13,6 +13,7 @@ import {
   Save,
   Search,
   ShieldCheck,
+  Split,
   Trash2,
   X,
   XCircle,
@@ -21,7 +22,9 @@ import { createClient } from "@/lib/supabase/client";
 import { toSlug } from "@/lib/slugify";
 import { getSongBannerUrl } from "@/lib/youtube";
 import {
+  RHYTHM_GAME_PRESETS,
   SONG_VERSION_PRESETS,
+  parseGamesInput,
   parseLyricLines,
   type AlbumRow,
   type Json,
@@ -37,7 +40,7 @@ interface AdminDashboardProps {
   adminEmail: string;
 }
 
-type AdminTab = "pending" | "all" | "rejected";
+type AdminTab = "pending" | "all" | "add" | "rejected";
 type StatusFilter = "ALL" | "approved" | "pending" | "rejected";
 
 interface SongDraft {
@@ -51,6 +54,7 @@ interface SongDraft {
   youtube_url: string;
   banner_url: string;
   album_id: string;
+  gamesInput: string;
   status: string;
 }
 
@@ -65,6 +69,8 @@ interface EditableLyricLine {
 
 interface TranslationDraft {
   translator_name: string;
+  translator_url: string;
+  source_url: string;
   version_label: string;
   song_version: string;
   youtube_url: string;
@@ -163,6 +169,7 @@ export function AdminDashboard({
       youtube_url: found.youtube_url ?? "",
       banner_url: found.banner_url ?? "",
       album_id: found.album_id ?? "",
+      gamesInput: (found.games ?? []).join(", "),
       status: found.status,
     };
   });
@@ -173,6 +180,35 @@ export function AdminDashboard({
   >(null);
   const [translationDraft, setTranslationDraft] =
     useState<TranslationDraft | null>(null);
+
+  // Admin Quick Add (+ Publish directly as approved) state
+  const [qaMode, setQaMode] = useState<"new-song" | "existing-song">(
+    "new-song"
+  );
+  const [qaExistingSongId, setQaExistingSongId] = useState<string>(
+    initialSongs[0]?.id ?? ""
+  );
+  const [qaTitleJp, setQaTitleJp] = useState("");
+  const [qaTitleEn, setQaTitleEn] = useState("");
+  const [qaTitleRomaji, setQaTitleRomaji] = useState("");
+  const [qaSlug, setQaSlug] = useState("");
+  const [qaProducer, setQaProducer] = useState("");
+  const [qaCircle, setQaCircle] = useState("");
+  const [qaReleaseYear, setQaReleaseYear] = useState("");
+  const [qaYoutubeUrl, setQaYoutubeUrl] = useState("");
+  const [qaBannerUrl, setQaBannerUrl] = useState("");
+  const [qaAlbumId, setQaAlbumId] = useState("");
+  const [qaGamesInput, setQaGamesInput] = useState("");
+  const [qaSongVersion, setQaSongVersion] = useState("Full");
+  const [qaVersionLabel, setQaVersionLabel] = useState("Standard");
+  const [qaTranslatorName, setQaTranslatorName] = useState("");
+  const [qaTranslatorUrl, setQaTranslatorUrl] = useState("");
+  const [qaSourceUrl, setQaSourceUrl] = useState("");
+  const [qaVersionYoutubeUrl, setQaVersionYoutubeUrl] = useState("");
+  const [qaBulkJp, setQaBulkJp] = useState("");
+  const [qaBulkRomaji, setQaBulkRomaji] = useState("");
+  const [qaBulkEn, setQaBulkEn] = useState("");
+  const [qaSkipBlank, setQaSkipBlank] = useState(true);
 
   const translationsBySong = useMemo(() => {
     const map = new Map<string, TranslationRow[]>();
@@ -251,6 +287,7 @@ export function AdminDashboard({
       youtube_url: song.youtube_url ?? "",
       banner_url: song.banner_url ?? "",
       album_id: song.album_id ?? "",
+      gamesInput: (song.games ?? []).join(", "),
       status: song.status,
     });
   }
@@ -260,6 +297,8 @@ export function AdminDashboard({
     setEditingTranslationId(t.id);
     setTranslationDraft({
       translator_name: t.translator_name ?? "",
+      translator_url: t.translator_url ?? "",
+      source_url: t.source_url ?? "",
       version_label: t.version_label,
       song_version: t.song_version || "Full",
       youtube_url: t.youtube_url ?? "",
@@ -408,6 +447,7 @@ export function AdminDashboard({
         youtube_url: songDraft.youtube_url.trim() || null,
         banner_url: songDraft.banner_url.trim() || null,
         album_id: songDraft.album_id || null,
+        games: parseGamesInput(songDraft.gamesInput),
         status: songDraft.status,
       };
 
@@ -465,6 +505,8 @@ export function AdminDashboard({
       const supabase = createClient();
       const updates = {
         translator_name: translationDraft.translator_name.trim() || null,
+        translator_url: translationDraft.translator_url.trim() || null,
+        source_url: translationDraft.source_url.trim() || null,
         version_label: translationDraft.version_label.trim() || "Standard",
         song_version: translationDraft.song_version.trim() || "Full",
         youtube_url: translationDraft.youtube_url.trim() || null,
@@ -561,6 +603,167 @@ export function AdminDashboard({
       setBanner({
         type: "success",
         text: "Translation permanently deleted.",
+      });
+      router.refresh();
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  const qaPreviewLines = useMemo(() => {
+    const splitBlock = (text: string) => {
+      const raw = text.split(/\r?\n/);
+      if (!qaSkipBlank) {
+        while (raw.length > 0 && raw[raw.length - 1].trim() === "") {
+          raw.pop();
+        }
+        return raw;
+      }
+      return raw.map((l) => l.trim()).filter((l) => l.length > 0);
+    };
+
+    const jpArr = splitBlock(qaBulkJp);
+    const romArr = splitBlock(qaBulkRomaji);
+    const enArr = splitBlock(qaBulkEn);
+    const count = Math.max(jpArr.length, romArr.length, enArr.length);
+
+    return Array.from({ length: count }, (_, idx) => ({
+      line: idx + 1,
+      jp: jpArr[idx] ?? "",
+      romaji: romArr[idx] ?? "",
+      en: enArr[idx] ?? "",
+    }));
+  }, [qaBulkJp, qaBulkRomaji, qaBulkEn, qaSkipBlank]);
+
+  async function handleQuickPublish() {
+    setBanner(null);
+    if (qaPreviewLines.length === 0) {
+      setBanner({
+        type: "error",
+        text: "Paste at least one line of lyrics in Quick Add before publishing.",
+      });
+      return;
+    }
+
+    let targetSongId = qaExistingSongId;
+    if (qaMode === "new-song") {
+      if (!qaTitleJp.trim()) {
+        setBanner({ type: "error", text: "Japanese title is required." });
+        return;
+      }
+      const finalSlug =
+        toSlug(qaSlug.trim() || qaTitleEn.trim() || qaTitleRomaji.trim()) ||
+        `song-${Date.now()}`;
+
+      let parsedYear: number | null = null;
+      if (qaReleaseYear.trim()) {
+        const y = Number(qaReleaseYear.trim());
+        if (!Number.isInteger(y) || y < 1990 || y > 2100) {
+          setBanner({
+            type: "error",
+            text: "Release year must be between 1990 and 2100.",
+          });
+          return;
+        }
+        parsedYear = y;
+      }
+
+      setBusyKey("quick-add");
+      try {
+        const supabase = createClient();
+        const { data: insertedSong, error: songErr } = await supabase
+          .from("songs")
+          .insert({
+            slug: finalSlug,
+            title_jp: qaTitleJp.trim(),
+            title_en: qaTitleEn.trim() || null,
+            title_romaji: qaTitleRomaji.trim() || null,
+            producer: qaProducer.trim() || null,
+            circle: qaCircle.trim() || null,
+            release_year: parsedYear,
+            youtube_url: qaYoutubeUrl.trim() || null,
+            banner_url: qaBannerUrl.trim() || null,
+            album_id: qaAlbumId || null,
+            games: parseGamesInput(qaGamesInput),
+            status: "approved",
+          })
+          .select("*")
+          .single();
+
+        if (songErr || !insertedSong) {
+          setBanner({
+            type: "error",
+            text: `Failed to publish song: ${songErr?.message ?? "Unknown error"}`,
+          });
+          return;
+        }
+
+        targetSongId = insertedSong.id;
+        setSongs((prev) => [insertedSong, ...prev]);
+      } finally {
+        setBusyKey(null);
+      }
+    }
+
+    if (!targetSongId) {
+      setBanner({ type: "error", text: "Please select an existing song." });
+      return;
+    }
+
+    setBusyKey("quick-add");
+    try {
+      const supabase = createClient();
+      const { data: insertedTrans, error: transErr } = await supabase
+        .from("translations")
+        .insert({
+          song_id: targetSongId,
+          translator_name: qaTranslatorName.trim() || null,
+          translator_url: qaTranslatorUrl.trim() || null,
+          source_url: qaSourceUrl.trim() || null,
+          version_label: qaVersionLabel.trim() || "Standard",
+          song_version: qaSongVersion.trim() || "Full",
+          youtube_url:
+            qaMode === "existing-song"
+              ? qaVersionYoutubeUrl.trim() || null
+              : null,
+          lines: qaPreviewLines as unknown as NonNullable<Json>,
+          status: "approved",
+        })
+        .select("*")
+        .single();
+
+      if (transErr || !insertedTrans) {
+        setBanner({
+          type: "error",
+          text: `Failed to publish lyrics: ${transErr?.message ?? "Unknown error"}`,
+        });
+        return;
+      }
+
+      setTranslations((prev) => [insertedTrans, ...prev]);
+      setQaTitleJp("");
+      setQaTitleEn("");
+      setQaTitleRomaji("");
+      setQaSlug("");
+      setQaProducer("");
+      setQaCircle("");
+      setQaReleaseYear("");
+      setQaYoutubeUrl("");
+      setQaBannerUrl("");
+      setQaAlbumId("");
+      setQaGamesInput("");
+      setQaSongVersion("Full");
+      setQaVersionLabel("Standard");
+      setQaTranslatorName("");
+      setQaTranslatorUrl("");
+      setQaSourceUrl("");
+      setQaVersionYoutubeUrl("");
+      setQaBulkJp("");
+      setQaBulkRomaji("");
+      setQaBulkEn("");
+      setBanner({
+        type: "success",
+        text: `Published "${insertedTrans.song_version} · ${insertedTrans.version_label}" (${qaPreviewLines.length} lines) directly as approved!`,
       });
       router.refresh();
     } finally {
@@ -666,6 +869,40 @@ export function AdminDashboard({
               <option value="pending">pending</option>
               <option value="rejected">rejected</option>
             </select>
+          </div>
+          <div className="sm:col-span-2 lg:col-span-2">
+            <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+              Translator Profile URL (optional)
+            </label>
+            <input
+              type="url"
+              value={translationDraft.translator_url}
+              onChange={(e) =>
+                setTranslationDraft({
+                  ...translationDraft,
+                  translator_url: e.target.value,
+                })
+              }
+              placeholder="https://lyricstranslate.com/en/translator/..."
+              className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm"
+            />
+          </div>
+          <div className="sm:col-span-2 lg:col-span-2">
+            <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+              Source / Reference URL (optional)
+            </label>
+            <input
+              type="url"
+              value={translationDraft.source_url}
+              onChange={(e) =>
+                setTranslationDraft({
+                  ...translationDraft,
+                  source_url: e.target.value,
+                })
+              }
+              placeholder="https://remywiki.com/..."
+              className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm"
+            />
           </div>
           <div className="sm:col-span-2 lg:col-span-4">
             <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
@@ -957,6 +1194,18 @@ export function AdminDashboard({
           }`}
         >
           All Songs &amp; Lyrics ({songs.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("add")}
+          className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold transition-all sm:text-sm ${
+            activeTab === "add"
+              ? "border-[#1e292b] bg-[#aaf2dc] text-[#0f3d33] shadow-[2px_2px_0px_#1e292b]"
+              : "border-[#bfeede] bg-white text-[#35524c] hover:bg-[#daf9ef]"
+          }`}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>Quick Add (+ Publish)</span>
         </button>
         <button
           type="button"
@@ -1475,6 +1724,48 @@ export function AdminDashboard({
                         </div>
                         <div className="sm:col-span-2 lg:col-span-3">
                           <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+                            Featured in Games (comma-separated)
+                          </label>
+                          <div className="flex flex-wrap gap-1 pb-1.5">
+                            {RHYTHM_GAME_PRESETS.map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => {
+                                  const existing = parseGamesInput(
+                                    songDraft.gamesInput
+                                  );
+                                  if (!existing.includes(preset)) {
+                                    setSongDraft({
+                                      ...songDraft,
+                                      gamesInput:
+                                        existing.length > 0
+                                          ? `${existing.join(", ")}, ${preset}`
+                                          : preset,
+                                    });
+                                  }
+                                }}
+                                className="rounded-full border border-[#eadb96] bg-[#fffbe6] px-2 py-0.5 text-[10px] font-bold text-[#5e5018] hover:bg-[#f7eeae]"
+                              >
+                                + {preset}
+                              </button>
+                            ))}
+                          </div>
+                          <input
+                            type="text"
+                            value={songDraft.gamesInput}
+                            onChange={(e) =>
+                              setSongDraft({
+                                ...songDraft,
+                                gamesInput: e.target.value,
+                              })
+                            }
+                            placeholder="beatmania IIDX 22 PENDUAL, DanceDanceRevolution A"
+                            className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm"
+                          />
+                        </div>
+                        <div className="sm:col-span-2 lg:col-span-3">
+                          <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
                             Banner / Jacket Image URL (defaults to Album cover
                             or YouTube thumbnail if blank)
                           </label>
@@ -1666,7 +1957,307 @@ export function AdminDashboard({
         </div>
       ) : null}
 
-      {/* TAB 3: REJECTED */}
+      {/* TAB 3: QUICK ADD (+ PUBLISH DIRECTLY AS APPROVED) */}
+      {activeTab === "add" ? (
+        <div className="mint-card space-y-5 rounded-2xl p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-extrabold text-[#1e292b]">
+                Quick Add &amp; Publish Directly (Approved)
+              </h2>
+              <p className="text-xs text-[#4b635e]">
+                Paste lyrics from RemyWiki or another source and publish
+                straight to the live archive without waiting in the pending
+                queue.
+              </p>
+            </div>
+
+            <div className="inline-flex rounded-xl border border-[#9adcc7] bg-[#effbf7] p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setQaMode("new-song")}
+                className={`rounded-lg px-3 py-1.5 font-bold ${
+                  qaMode === "new-song"
+                    ? "bg-[#aaf2dc] text-[#0f3d33]"
+                    : "text-[#4b635e]"
+                }`}
+              >
+                New Song + Lyrics
+              </button>
+              <button
+                type="button"
+                onClick={() => setQaMode("existing-song")}
+                className={`rounded-lg px-3 py-1.5 font-bold ${
+                  qaMode === "existing-song"
+                    ? "bg-[#aaf2dc] text-[#0f3d33]"
+                    : "text-[#4b635e]"
+                }`}
+              >
+                Add to Existing Song
+              </button>
+            </div>
+          </div>
+
+          {qaMode === "new-song" ? (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <input
+                type="text"
+                value={qaTitleJp}
+                onChange={(e) => setQaTitleJp(e.target.value)}
+                placeholder="Japanese Title *"
+                className="font-jp rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm"
+              />
+              <input
+                type="text"
+                value={qaTitleEn}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setQaTitleEn(next);
+                  if (!qaSlug) {
+                    setQaSlug(toSlug(next));
+                  }
+                }}
+                placeholder="English Title"
+                className="rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm"
+              />
+              <input
+                type="text"
+                value={qaTitleRomaji}
+                onChange={(e) => setQaTitleRomaji(e.target.value)}
+                placeholder="Romaji Title"
+                className="rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm"
+              />
+              <input
+                type="text"
+                value={qaSlug}
+                onChange={(e) => setQaSlug(toSlug(e.target.value))}
+                placeholder="URL Slug (auto)"
+                className="rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 font-mono text-sm"
+              />
+              <input
+                type="text"
+                value={qaProducer}
+                onChange={(e) => setQaProducer(e.target.value)}
+                placeholder="Producer (e.g. Camellia)"
+                className="rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm"
+              />
+              <input
+                type="text"
+                value={qaCircle}
+                onChange={(e) => setQaCircle(e.target.value)}
+                placeholder="Circle / Label"
+                className="rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm"
+              />
+              <input
+                type="number"
+                min={1990}
+                max={2100}
+                value={qaReleaseYear}
+                onChange={(e) => setQaReleaseYear(e.target.value)}
+                placeholder="Release Year"
+                className="rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 font-mono text-sm"
+              />
+              <select
+                value={qaAlbumId}
+                onChange={(e) => setQaAlbumId(e.target.value)}
+                className="rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm font-semibold"
+              >
+                <option value="">No Album / Standalone</option>
+                {initialAlbums.map((album) => (
+                  <option key={album.id} value={album.id}>
+                    {album.title}
+                    {album.release_year ? ` (${album.release_year})` : ""}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="url"
+                value={qaYoutubeUrl}
+                onChange={(e) => setQaYoutubeUrl(e.target.value)}
+                placeholder="YouTube URL (optional)"
+                className="rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm"
+              />
+              <input
+                type="url"
+                value={qaBannerUrl}
+                onChange={(e) => setQaBannerUrl(e.target.value)}
+                placeholder="Custom Banner / Jacket URL (optional)"
+                className="rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm sm:col-span-2 lg:col-span-3"
+              />
+              <div className="space-y-1.5 sm:col-span-2 lg:col-span-3">
+                <div className="flex flex-wrap gap-1">
+                  {RHYTHM_GAME_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        const existing = parseGamesInput(qaGamesInput);
+                        if (!existing.includes(preset)) {
+                          setQaGamesInput(
+                            existing.length > 0
+                              ? `${existing.join(", ")}, ${preset}`
+                              : preset
+                          );
+                        }
+                      }}
+                      className="rounded-full border border-[#eadb96] bg-[#fffbe6] px-2 py-0.5 text-[10px] font-bold text-[#5e5018] hover:bg-[#f7eeae]"
+                    >
+                      + {preset}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  value={qaGamesInput}
+                  onChange={(e) => setQaGamesInput(e.target.value)}
+                  placeholder="Featured in Games (comma-separated, e.g. beatmania IIDX 22 PENDUAL)"
+                  className="w-full rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+          ) : (
+            <select
+              value={qaExistingSongId}
+              onChange={(e) => setQaExistingSongId(e.target.value)}
+              className="w-full rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2.5 text-sm font-semibold"
+            >
+              {songs.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.title_jp}
+                  {s.title_en ? ` (${s.title_en})` : ""}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {/* Translation Metadata */}
+          <div className="grid gap-3 border-t border-[#e3f8f1] pt-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <div className="mb-1 flex flex-wrap gap-1">
+                {SONG_VERSION_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setQaSongVersion(preset)}
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                      qaSongVersion === preset
+                        ? "border-[#1e292b] bg-[#aaf2dc] text-[#0f3d33]"
+                        : "border-[#c8cdfa] bg-[#eef0ff] text-[#373b78]"
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={qaSongVersion}
+                onChange={(e) => setQaSongVersion(e.target.value)}
+                placeholder="Song Version (Full / Game / Long)"
+                className="w-full rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm"
+              />
+            </div>
+            <input
+              type="text"
+              value={qaVersionLabel}
+              onChange={(e) => setQaVersionLabel(e.target.value)}
+              placeholder="Translation Label (Standard)"
+              className="self-end rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm"
+            />
+            <input
+              type="text"
+              value={qaTranslatorName}
+              onChange={(e) => setQaTranslatorName(e.target.value)}
+              placeholder="Translator / Credit Name"
+              className="self-end rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm"
+            />
+            <input
+              type="url"
+              value={qaTranslatorUrl}
+              onChange={(e) => setQaTranslatorUrl(e.target.value)}
+              placeholder="Translator Profile URL (optional)"
+              className="rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm"
+            />
+            <input
+              type="url"
+              value={qaSourceUrl}
+              onChange={(e) => setQaSourceUrl(e.target.value)}
+              placeholder="Source URL (e.g. https://remywiki.com/...)"
+              className="rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm"
+            />
+            {qaMode === "existing-song" ? (
+              <input
+                type="url"
+                value={qaVersionYoutubeUrl}
+                onChange={(e) => setQaVersionYoutubeUrl(e.target.value)}
+                placeholder="Version YouTube URL (optional)"
+                className="rounded-lg border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-sm"
+              />
+            ) : null}
+          </div>
+
+          {/* Bulk Lyrics Paste */}
+          <div className="space-y-3 border-t border-[#e3f8f1] pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#0d7a61]">
+                <Split className="h-3.5 w-3.5" />
+                <span>Paste Lyrics Blocks ({qaPreviewLines.length} lines)</span>
+              </span>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-[#0f3d33]">
+                <input
+                  type="checkbox"
+                  checked={qaSkipBlank}
+                  onChange={(e) => setQaSkipBlank(e.target.checked)}
+                  className="h-4 w-4 accent-[#0d7a61]"
+                />
+                <span>Skip blank lines</span>
+              </label>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-3">
+              <textarea
+                rows={7}
+                value={qaBulkJp}
+                onChange={(e) => setQaBulkJp(e.target.value)}
+                placeholder="Japanese block..."
+                className="font-jp rounded-xl border border-[#9adcc7] bg-[#f5fdfb] p-3 text-sm"
+              />
+              <textarea
+                rows={7}
+                value={qaBulkRomaji}
+                onChange={(e) => setQaBulkRomaji(e.target.value)}
+                placeholder="Romaji block..."
+                className="font-romaji rounded-xl border border-[#9adcc7] bg-[#f5fdfb] p-3 text-sm"
+              />
+              <textarea
+                rows={7}
+                value={qaBulkEn}
+                onChange={(e) => setQaBulkEn(e.target.value)}
+                placeholder="English block..."
+                className="rounded-xl border border-[#9adcc7] bg-[#f5fdfb] p-3 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={handleQuickPublish}
+              disabled={busyKey === "quick-add"}
+              className="inline-flex items-center gap-2 rounded-xl border-2 border-[#1e292b] bg-[#aaf2dc] px-5 py-2.5 text-sm font-extrabold text-[#0f3d33] shadow-[3px_3px_0px_#1e292b] hover:bg-[#95ead0] disabled:opacity-50"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              <span>
+                {busyKey === "quick-add"
+                  ? "Publishing..."
+                  : `Publish Directly (${qaPreviewLines.length} lines)`}
+              </span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* TAB 4: REJECTED */}
       {activeTab === "rejected" ? (
         <div className="space-y-4">
           {rejectedSongs.length === 0 && rejectedTranslations.length === 0 ? (

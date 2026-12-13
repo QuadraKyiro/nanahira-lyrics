@@ -5,6 +5,7 @@ import {
   Calendar,
   Disc3,
   ExternalLink,
+  Gamepad2,
   Library,
   PlusCircle,
   ShieldCheck,
@@ -220,6 +221,23 @@ export default async function SongDetailPage({ params }: SongDetailPageProps) {
               </span>
             ) : null}
           </div>
+
+          {song.games && song.games.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold uppercase tracking-wider text-[#5e5018]">
+                <Gamepad2 className="h-3.5 w-3.5" />
+                <span>Featured in Games:</span>
+              </span>
+              {song.games.map((game) => (
+                <span
+                  key={game}
+                  className="rounded-lg border border-[#eadb96] bg-[#fffbe6]/95 px-2.5 py-1 text-xs font-bold text-[#5e5018]"
+                >
+                  {game}
+                </span>
+              ))}
+            </div>
+          ) : null}
         </div>
       </section>
 

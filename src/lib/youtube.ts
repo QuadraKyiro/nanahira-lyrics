@@ -75,6 +75,30 @@ export function getYouTubeThumbnailUrl(
   return videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null;
 }
 
+/**
+ * Validates an external http(s) URL, blocking unsafe protocols.
+ */
+export function getSafeExternalUrl(
+  url: string | null | undefined
+): string | null {
+  if (!url) {
+    return null;
+  }
+  const trimmed = url.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function resolveSafeImageUrl(url: string | null | undefined): string | null {
   if (!url) {
     return null;
@@ -86,15 +110,7 @@ function resolveSafeImageUrl(url: string | null | undefined): string | null {
   if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
     return trimmed;
   }
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.toString();
-    }
-  } catch {
-    return null;
-  }
-  return null;
+  return getSafeExternalUrl(trimmed);
 }
 
 /**

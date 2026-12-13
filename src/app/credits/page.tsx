@@ -7,13 +7,17 @@ import {
   Languages,
   MessageCircle,
   Music,
-  PlusCircle,
   PlayCircle,
+  PlusCircle,
   Sparkles,
   Tv,
   User,
 } from "lucide-react";
 import { CopyHandleButton } from "@/components/CopyHandleButton";
+import { createClient } from "@/lib/supabase/server";
+import { getSafeExternalUrl } from "@/lib/youtube";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Credits",
@@ -48,7 +52,70 @@ const NANAHIRA_SOCIALS = [
   },
 ];
 
-export default function CreditsPage() {
+interface ContributorEntry {
+  name: string;
+  url: string | null;
+  versions: Set<string>;
+  songs: Map<string, { slug: string; title_jp: string }>;
+}
+
+export default async function CreditsPage() {
+  const supabase = await createClient();
+
+  const [translationsResult, songsResult] = await Promise.all([
+    supabase
+      .from("translations")
+      .select(
+        "song_id, translator_name, translator_url, version_label, song_version"
+      )
+      .eq("status", "approved"),
+    supabase
+      .from("songs")
+      .select("id, slug, title_jp, title_en")
+      .eq("status", "approved"),
+  ]);
+
+  const songById = new Map(
+    (songsResult.data ?? []).map((song) => [song.id, song])
+  );
+
+  const contributorsMap = new Map<string, ContributorEntry>();
+
+  for (const row of translationsResult.data ?? []) {
+    const name = row.translator_name?.trim();
+    if (!name || name === "Sample Archive") {
+      continue;
+    }
+
+    const existing = contributorsMap.get(name) ?? {
+      name,
+      url: null,
+      versions: new Set<string>(),
+      songs: new Map<string, { slug: string; title_jp: string }>(),
+    };
+
+    const safeUrl = getSafeExternalUrl(row.translator_url);
+    if (safeUrl && !existing.url) {
+      existing.url = safeUrl;
+    }
+
+    existing.versions.add(row.song_version || "Full");
+
+    const parentSong = songById.get(row.song_id);
+    if (parentSong) {
+      existing.songs.set(parentSong.id, {
+        slug: parentSong.slug,
+        title_jp: parentSong.title_jp,
+      });
+    }
+
+    contributorsMap.set(name, existing);
+  }
+
+  const contributors = Array.from(contributorsMap.values()).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  );
+
   return (
     <div className="space-y-8">
       {/* Page Title */}
@@ -219,60 +286,72 @@ export default function CreditsPage() {
         </div>
       </section>
 
-      {/* 3. Contributors & Translators */}
+      {/* 3. Contributors & Translators (dynamically sourced from approved translations) */}
       <section aria-label="Contributors and Translators" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-lg font-extrabold text-[#1e292b]">
-              Contributors &amp; Translators
+              Contributors &amp; Translators ({contributors.length})
             </h2>
             <p className="text-xs text-[#4b635e]">
-              Community translators credited on archive entries.
+              Community translators credited across approved archive entries.
             </p>
           </div>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="mint-card flex flex-col justify-between rounded-2xl p-5">
-            <div className="space-y-3">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#aaf2dc] text-[#0f3d33]">
-                    <Languages className="h-4.5 w-4.5" />
-                  </span>
-                  <div>
-                    <h3 className="text-base font-extrabold text-[#1e292b]">
-                      Sionnach MacSionnaigh
-                    </h3>
-                    <p className="text-xs font-semibold text-[#0d7a61]">
-                      Romanization &amp; English Translation
-                    </p>
+          {contributors.map((contributor) => (
+            <div
+              key={contributor.name}
+              className="mint-card flex flex-col justify-between rounded-2xl p-5"
+            >
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#aaf2dc] text-[#0f3d33]">
+                      <Languages className="h-4.5 w-4.5" />
+                    </span>
+                    <div>
+                      <h3 className="text-base font-extrabold text-[#1e292b]">
+                        {contributor.name}
+                      </h3>
+                      <p className="text-xs font-semibold text-[#0d7a61]">
+                        {contributor.songs.size}{" "}
+                        {contributor.songs.size === 1 ? "song" : "songs"} ·{" "}
+                        {Array.from(contributor.versions).join(", ")}
+                      </p>
+                    </div>
                   </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {Array.from(contributor.songs.values()).map((song) => (
+                    <Link
+                      key={song.slug}
+                      href={`/songs/${song.slug}`}
+                      className="font-jp rounded-lg border border-[#9adcc7] bg-[#effbf7] px-2.5 py-1 text-xs font-bold text-[#0f3d33] hover:bg-[#aaf2dc]"
+                    >
+                      {song.title_jp}
+                    </Link>
+                  ))}
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <Link
-                  href="/songs/jump-over-seibutsushu"
-                  className="font-jp rounded-lg border border-[#9adcc7] bg-[#effbf7] px-2.5 py-1 text-xs font-bold text-[#0f3d33] hover:bg-[#aaf2dc]"
-                >
-                  Jump Over!生物種
-                </Link>
-              </div>
+              {contributor.url ? (
+                <div className="mt-4 border-t border-[#e3f8f1] pt-3">
+                  <a
+                    href={contributor.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0d7a61] hover:underline"
+                  >
+                    <span>Translator Profile</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+              ) : null}
             </div>
-
-            <div className="mt-4 border-t border-[#e3f8f1] pt-3">
-              <a
-                href="https://lyricstranslate.com/en/translator/sionnach-macsionnaigh"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0d7a61] hover:underline"
-              >
-                <span>LyricsTranslate Profile</span>
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            </div>
-          </div>
+          ))}
 
           <div className="mint-card flex flex-col justify-between rounded-2xl border-dashed bg-[#f5fdfb]/80 p-5">
             <div className="space-y-2">
@@ -281,7 +360,8 @@ export default function CreditsPage() {
               </h3>
               <p className="text-xs leading-relaxed text-[#4b635e]">
                 Submit your own Romanization or English translation with
-                footnotes via the community submission form to be credited here.
+                footnotes and your profile link via the submission form to be
+                credited here.
               </p>
             </div>
             <div className="mt-4">

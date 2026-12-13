@@ -15,7 +15,7 @@ export default async function HomePage() {
       .order("title_en", { ascending: true }),
     supabase
       .from("translations")
-      .select("song_id, song_version")
+      .select("song_id, song_version, translator_name")
       .eq("status", "approved"),
     supabase
       .from("albums")
@@ -35,19 +35,34 @@ export default async function HomePage() {
 
   const translationCounts: Record<string, number> = {};
   const versionSets: Record<string, Set<string>> = {};
+  const translatorSets: Record<string, Set<string>> = {};
 
   for (const row of translationsResult.data ?? []) {
     translationCounts[row.song_id] = (translationCounts[row.song_id] ?? 0) + 1;
+
     if (!versionSets[row.song_id]) {
       versionSets[row.song_id] = new Set();
     }
     const ver = row.song_version?.trim() || "Full";
     versionSets[row.song_id].add(ver);
+
+    const translator = row.translator_name?.trim();
+    if (translator && translator !== "Sample Archive") {
+      if (!translatorSets[row.song_id]) {
+        translatorSets[row.song_id] = new Set();
+      }
+      translatorSets[row.song_id].add(translator);
+    }
   }
 
   const songVersions: Record<string, string[]> = {};
   for (const [songId, set] of Object.entries(versionSets)) {
     songVersions[songId] = Array.from(set);
+  }
+
+  const songTranslators: Record<string, string[]> = {};
+  for (const [songId, set] of Object.entries(translatorSets)) {
+    songTranslators[songId] = Array.from(set);
   }
 
   return (
@@ -56,6 +71,7 @@ export default async function HomePage() {
       albums={albumsResult.data ?? []}
       translationCounts={translationCounts}
       songVersions={songVersions}
+      songTranslators={songTranslators}
     />
   );
 }

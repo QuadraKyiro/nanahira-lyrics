@@ -21,7 +21,9 @@ import { createClient } from "@/lib/supabase/client";
 import { toSlug } from "@/lib/slugify";
 import { getSongBannerUrl } from "@/lib/youtube";
 import {
+  RHYTHM_GAME_PRESETS,
   SONG_VERSION_PRESETS,
+  parseGamesInput,
   type AlbumRow,
   type Json,
   type SongRow,
@@ -119,9 +121,12 @@ export function SubmitLyricsForm({
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const [bannerUrl, setBannerUrl] = useState("");
   const [albumId, setAlbumId] = useState("");
+  const [gamesInput, setGamesInput] = useState("");
 
   // Translation metadata
   const [translatorName, setTranslatorName] = useState("");
+  const [translatorUrl, setTranslatorUrl] = useState("");
+  const [sourceUrl, setSourceUrl] = useState("");
   const [versionLabel, setVersionLabel] = useState("Standard");
   const [songVersion, setSongVersion] = useState("Full");
   const [versionYoutubeUrl, setVersionYoutubeUrl] = useState("");
@@ -331,7 +336,10 @@ export function SubmitLyricsForm({
     setYoutubeUrl("");
     setBannerUrl("");
     setAlbumId("");
+    setGamesInput("");
     setTranslatorName("");
+    setTranslatorUrl("");
+    setSourceUrl("");
     setVersionLabel("Standard");
     setSongVersion("Full");
     setVersionYoutubeUrl("");
@@ -408,6 +416,7 @@ export function SubmitLyricsForm({
           youtube_url: youtubeUrl.trim() || null,
           banner_url: bannerUrl.trim() || null,
           album_id: albumId || null,
+          games: parseGamesInput(gamesInput),
           status: "pending",
         });
 
@@ -428,6 +437,8 @@ export function SubmitLyricsForm({
         .insert({
           song_id: targetSongId,
           translator_name: translatorName.trim() || null,
+          translator_url: translatorUrl.trim() || null,
+          source_url: sourceUrl.trim() || null,
           version_label: versionLabel.trim() || "Standard",
           song_version: songVersion.trim() || "Full",
           youtube_url:
@@ -824,6 +835,44 @@ export function SubmitLyricsForm({
 
               <div className="sm:col-span-2">
                 <label
+                  htmlFor="games-input"
+                  className="mb-1.5 block text-xs font-bold text-[#0f3d33]"
+                >
+                  Featured in Games (optional, comma-separated)
+                </label>
+                <div className="flex flex-wrap items-center gap-1.5 pb-2">
+                  {RHYTHM_GAME_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        const existing = parseGamesInput(gamesInput);
+                        if (!existing.includes(preset)) {
+                          setGamesInput(
+                            existing.length > 0
+                              ? `${existing.join(", ")}, ${preset}`
+                              : preset
+                          );
+                        }
+                      }}
+                      className="rounded-full border border-[#eadb96] bg-[#fffbe6] px-2.5 py-0.5 text-[11px] font-bold text-[#5e5018] hover:bg-[#f7eeae]"
+                    >
+                      + {preset}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  id="games-input"
+                  type="text"
+                  value={gamesInput}
+                  onChange={(e) => setGamesInput(e.target.value)}
+                  placeholder="e.g. beatmania IIDX 22 PENDUAL, DanceDanceRevolution A, BeatStream"
+                  className="w-full rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-sm text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label
                   htmlFor="banner-url"
                   className="mb-1.5 block text-xs font-bold text-[#0f3d33]"
                 >
@@ -935,6 +984,40 @@ export function SubmitLyricsForm({
                 value={versionLabel}
                 onChange={(e) => setVersionLabel(e.target.value)}
                 placeholder="Standard"
+                className="w-full rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-sm text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="translator-url"
+                className="mb-1.5 block text-xs font-bold text-[#0f3d33]"
+              >
+                Translator Profile URL (optional)
+              </label>
+              <input
+                id="translator-url"
+                type="url"
+                value={translatorUrl}
+                onChange={(e) => setTranslatorUrl(e.target.value)}
+                placeholder="https://lyricstranslate.com/en/translator/..."
+                className="w-full rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-sm text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="source-url"
+                className="mb-1.5 block text-xs font-bold text-[#0f3d33]"
+              >
+                Lyrics Source / Reference URL (optional)
+              </label>
+              <input
+                id="source-url"
+                type="url"
+                value={sourceUrl}
+                onChange={(e) => setSourceUrl(e.target.value)}
+                placeholder="https://remywiki.com/..."
                 className="w-full rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-sm text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
               />
             </div>

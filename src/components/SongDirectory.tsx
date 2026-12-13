@@ -10,12 +10,14 @@ import {
   ExternalLink,
   FileText,
   Filter,
+  Gamepad2,
   Layers,
   Library,
   PlayCircle,
   PlusCircle,
   Search,
   Sparkles,
+  UserCheck,
   Video,
   X,
 } from "lucide-react";
@@ -31,6 +33,7 @@ interface SongDirectoryProps {
   albums: AlbumRow[];
   translationCounts: Record<string, number>;
   songVersions: Record<string, string[]>;
+  songTranslators: Record<string, string[]>;
 }
 
 export function SongDirectory({
@@ -38,10 +41,12 @@ export function SongDirectory({
   albums,
   translationCounts,
   songVersions,
+  songTranslators,
 }: SongDirectoryProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedProducer, setSelectedProducer] = useState("ALL");
   const [selectedAlbumId, setSelectedAlbumId] = useState("ALL");
+  const [selectedGame, setSelectedGame] = useState("ALL");
   const [albumSearchQuery, setAlbumSearchQuery] = useState("");
   const [showAllAlbums, setShowAllAlbums] = useState(false);
 
@@ -76,15 +81,30 @@ export function SongDirectory({
     });
   }, [albums, songCountByAlbum]);
 
+  const allGames = useMemo(() => {
+    const unique = new Set<string>();
+    for (const song of songs) {
+      for (const game of song.games ?? []) {
+        if (game.trim()) {
+          unique.add(game.trim());
+        }
+      }
+    }
+    return Array.from(unique).sort((a, b) => a.localeCompare(b));
+  }, [songs]);
+
   const filteredAlbums = useMemo(() => {
     const q = albumSearchQuery.trim().toLowerCase();
     if (!q) {
       return albums;
     }
     return albums.filter((album) =>
-      [album.title, album.label ?? "", album.artist ?? "", String(album.release_year ?? "")].some(
-        (field) => field.toLowerCase().includes(q)
-      )
+      [
+        album.title,
+        album.label ?? "",
+        album.artist ?? "",
+        String(album.release_year ?? ""),
+      ].some((field) => field.toLowerCase().includes(q))
     );
   }, [albums, albumSearchQuery]);
 
@@ -141,11 +161,18 @@ export function SongDirectory({
         }
       }
 
+      if (selectedGame !== "ALL") {
+        if (!(song.games ?? []).includes(selectedGame)) {
+          return false;
+        }
+      }
+
       if (!query) {
         return true;
       }
 
       const linkedAlbum = song.album_id ? albumById.get(song.album_id) : null;
+      const translators = songTranslators[song.id] ?? [];
       const haystacks = [
         song.title_jp,
         song.title_romaji ?? "",
@@ -153,21 +180,33 @@ export function SongDirectory({
         song.producer ?? "",
         song.circle ?? "",
         linkedAlbum?.title ?? "",
+        ...(song.games ?? []),
+        ...translators,
       ];
 
       return haystacks.some((field) => field.toLowerCase().includes(query));
     });
-  }, [songs, searchQuery, selectedProducer, selectedAlbumId, albumById]);
+  }, [
+    songs,
+    searchQuery,
+    selectedProducer,
+    selectedAlbumId,
+    selectedGame,
+    albumById,
+    songTranslators,
+  ]);
 
   const hasActiveFilters =
     searchQuery.trim().length > 0 ||
     selectedProducer !== "ALL" ||
-    selectedAlbumId !== "ALL";
+    selectedAlbumId !== "ALL" ||
+    selectedGame !== "ALL";
 
   function clearFilters() {
     setSearchQuery("");
     setSelectedProducer("ALL");
     setSelectedAlbumId("ALL");
+    setSelectedGame("ALL");
   }
 
   function handleSelectAlbumFromDiscography(albumId: string) {
@@ -200,7 +239,7 @@ export function SongDirectory({
             </h1>
             <p className="text-sm leading-relaxed text-[#35524c] sm:text-base">
               Side-by-side Japanese, Romaji, and English lyrics with translator
-              footnotes, album sorting, and linked YouTube video sync.
+              credits, rhythm game appearances, album sorting, and YouTube sync.
             </p>
           </div>
 
@@ -246,15 +285,15 @@ export function SongDirectory({
         aria-label="Search and filter songs"
         className="mint-card space-y-4 rounded-2xl p-4 sm:p-5"
       >
-        <div className="grid gap-3 md:grid-cols-[1fr_13rem_15rem]">
-          <div className="relative">
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-[1fr_11.5rem_12.5rem_12.5rem]">
+          <div className="relative md:col-span-2 lg:col-span-1">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#4b635e]" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search Japanese (日本語), Romaji, English, or album..."
-              aria-label="Search songs by Japanese, Romaji, or English title"
+              placeholder="Search title, album, game, or translator..."
+              aria-label="Search songs by Japanese, Romaji, English title, album, game, or translator"
               className="w-full rounded-xl border border-[#9adcc7] bg-[#f5fdfb] py-2.5 pr-9 pl-10 text-sm text-[#1e292b] placeholder:text-[#6b8680] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
             />
             {searchQuery ? (
@@ -307,9 +346,26 @@ export function SongDirectory({
               })}
             </select>
           </div>
+
+          <div className="relative">
+            <Gamepad2 className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#4b635e]" />
+            <select
+              value={selectedGame}
+              onChange={(e) => setSelectedGame(e.target.value)}
+              aria-label="Filter by game"
+              className="w-full appearance-none rounded-xl border border-[#9adcc7] bg-[#f5fdfb] py-2.5 pr-8 pl-9 text-sm font-semibold text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
+            >
+              <option value="ALL">All Games ({allGames.length})</option>
+              {allGames.map((game) => (
+                <option key={game} value={game}>
+                  {game}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
-        {/* Producer Quick Pills + Active Album Badge + Result Count */}
+        {/* Producer Quick Pills + Active Filter Chips + Result Count */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -353,6 +409,18 @@ export function SongDirectory({
                 <X className="h-3 w-3" />
               </button>
             ) : null}
+
+            {selectedGame !== "ALL" ? (
+              <button
+                type="button"
+                onClick={() => setSelectedGame("ALL")}
+                className="inline-flex items-center gap-1 rounded-full border border-[#1e292b] bg-[#0f3d33] px-3 py-1 text-xs font-bold text-[#aaf2dc]"
+              >
+                <Gamepad2 className="h-3 w-3" />
+                <span>Game: {selectedGame}</span>
+                <X className="h-3 w-3" />
+              </button>
+            ) : null}
           </div>
 
           <div className="flex items-center gap-3 text-xs text-[#4b635e]">
@@ -383,6 +451,8 @@ export function SongDirectory({
           {filteredSongs.map((song, idx) => {
             const count = translationCounts[song.id] ?? 0;
             const versions = songVersions[song.id] ?? [];
+            const translators = songTranslators[song.id] ?? [];
+            const games = song.games ?? [];
             const linkedAlbum = song.album_id
               ? albumById.get(song.album_id)
               : null;
@@ -400,7 +470,7 @@ export function SongDirectory({
                 href={`/songs/${song.slug}`}
                 className="mint-card group relative flex flex-col justify-between overflow-hidden rounded-2xl p-5 transition-all hover:-translate-y-0.5 hover:border-[#0d7a61] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0d7a61]"
               >
-                {/* Half-transparent fading banner backdrop (custom banner -> album cover -> YouTube thumbnail) */}
+                {/* Half-transparent fading banner backdrop */}
                 {bannerSrc ? (
                   <div
                     aria-hidden="true"
@@ -454,7 +524,7 @@ export function SongDirectory({
                     ) : null}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs">
                     {song.producer ? (
                       <span className="inline-flex items-center gap-1 rounded-lg bg-[#aaf2dc]/85 px-2.5 py-1 font-bold text-[#0f3d33] ring-1 ring-[#8fd7c1] backdrop-blur-xs">
                         <Disc3 className="h-3 w-3" />
@@ -462,17 +532,35 @@ export function SongDirectory({
                       </span>
                     ) : null}
                     {linkedAlbum ? (
-                      <span className="inline-flex max-w-[200px] items-center gap-1 truncate rounded-lg bg-white/90 px-2.5 py-1 font-semibold text-[#0f3d33] ring-1 ring-[#9adcc7] backdrop-blur-xs">
+                      <span className="inline-flex max-w-[190px] items-center gap-1 truncate rounded-lg bg-white/90 px-2.5 py-1 font-semibold text-[#0f3d33] ring-1 ring-[#9adcc7] backdrop-blur-xs">
                         <Library className="h-3 w-3 shrink-0 text-[#0d7a61]" />
                         <span className="truncate">{linkedAlbum.title}</span>
                       </span>
                     ) : null}
-                    {song.circle ? (
-                      <span className="rounded-lg bg-white/90 px-2.5 py-1 font-semibold text-[#35524c] ring-1 ring-[#bfeede] backdrop-blur-xs">
-                        {song.circle}
+                    {games.slice(0, 2).map((game) => (
+                      <span
+                        key={game}
+                        className="inline-flex max-w-[195px] items-center gap-1 truncate rounded-lg bg-[#fffbe6]/95 px-2 py-1 text-[11px] font-bold text-[#5e5018] ring-1 ring-[#eadb96]"
+                      >
+                        <Gamepad2 className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{game}</span>
+                      </span>
+                    ))}
+                    {games.length > 2 ? (
+                      <span className="rounded-lg bg-white/90 px-2 py-1 font-mono text-[10px] font-bold text-[#5e5018] ring-1 ring-[#eadb96]">
+                        +{games.length - 2} games
                       </span>
                     ) : null}
                   </div>
+
+                  {translators.length > 0 ? (
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0f3d33]">
+                      <UserCheck className="h-3.5 w-3.5 shrink-0 text-[#0d7a61]" />
+                      <span className="truncate">
+                        Translated by {translators.join(", ")}
+                      </span>
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="relative z-10 mt-5 flex items-center justify-between border-t border-[#d8f3ea] pt-3.5 text-xs">
@@ -506,7 +594,7 @@ export function SongDirectory({
           <p className="mt-1 text-sm text-[#4b635e]">
             {songs.length === 0
               ? "There are no approved songs in the archive yet."
-              : "Try adjusting your search query or clearing your producer/album filter."}
+              : "Try adjusting your search query or clearing your producer, album, or game filter."}
           </p>
           <div className="mt-5 flex justify-center gap-3">
             {hasActiveFilters ? (
