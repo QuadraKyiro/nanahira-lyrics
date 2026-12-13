@@ -4,14 +4,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
   CheckCircle2,
   Clock,
   Columns2,
+  Copy,
+  FileText,
   Languages,
+  Layers,
   MessageSquareText,
   PlusCircle,
   RotateCcw,
-  Rows3,
   Save,
   ShieldCheck,
   Sparkles,
@@ -40,7 +43,7 @@ interface LyricsViewerProps {
   isAdmin: boolean;
 }
 
-type ViewMode = "stacked" | "side-by-side";
+type ViewMode = "side-by-side" | "raw";
 type TimingMap = Record<number, number>;
 
 export function LyricsViewer({
@@ -52,17 +55,55 @@ export function LyricsViewer({
 }: LyricsViewerProps) {
   const router = useRouter();
   const [isAdmin, setIsAdmin] = useState(initialIsAdmin);
-  const [selectedTranslationId, setSelectedTranslationId] = useState<string>(
-    translations[0]?.id ?? ""
+
+  const availableVersions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const t of translations) {
+      const ver = t.song_version?.trim() || "Full";
+      if (!seen.has(ver)) {
+        seen.add(ver);
+        list.push(ver);
+      }
+    }
+    return list;
+  }, [translations]);
+
+  const [selectedVersion, setSelectedVersion] = useState<string>(
+    availableVersions[0] ?? "Full"
   );
+
+  const versionTranslations = useMemo(
+    () =>
+      translations.filter(
+        (t) => (t.song_version?.trim() || "Full") === selectedVersion
+      ),
+    [translations, selectedVersion]
+  );
+
+  const [selectedTranslationId, setSelectedTranslationId] = useState<string>(
+    versionTranslations[0]?.id ?? translations[0]?.id ?? ""
+  );
+
+  // Keep selectedTranslationId aligned when switching song versions
+  useEffect(() => {
+    if (
+      versionTranslations.length > 0 &&
+      !versionTranslations.some((t) => t.id === selectedTranslationId)
+    ) {
+      setSelectedTranslationId(versionTranslations[0].id);
+      setOpenNoteLine(null);
+    }
+  }, [versionTranslations, selectedTranslationId]);
+
   const [showJp, setShowJp] = useState(true);
   const [showRomaji, setShowRomaji] = useState(true);
   const [showEn, setShowEn] = useState(true);
   const [viewMode, setViewMode] = useState<ViewMode>("side-by-side");
   const [openNoteLine, setOpenNoteLine] = useState<number | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // YouTube Video & Lyric Sync state
-  const videoId = getYouTubeVideoId(youtubeUrl);
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
@@ -84,7 +125,6 @@ export function LyricsViewer({
 
   const lineRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
-  // Keep admin UI state in sync if the user signs in/out in another tab or Navbar
   useEffect(() => {
     const supabase = createClient();
     const {
@@ -102,11 +142,15 @@ export function LyricsViewer({
 
   const activeTranslation = useMemo(
     () =>
-      translations.find((t) => t.id === selectedTranslationId) ??
+      versionTranslations.find((t) => t.id === selectedTranslationId) ??
+      versionTranslations[0] ??
       translations[0] ??
       null,
-    [translations, selectedTranslationId]
+    [versionTranslations, selectedTranslationId, translations]
   );
+
+  const activeYoutubeUrl = activeTranslation?.youtube_url || youtubeUrl;
+  const videoId = getYouTubeVideoId(activeYoutubeUrl);
 
   const lines = useMemo(
     () => (activeTranslation ? parseLyricLines(activeTranslation.lines) : []),
@@ -118,7 +162,6 @@ export function LyricsViewer({
       ? `nanahira-sync:${songSlug}:${activeTranslation.id}`
       : null;
 
-  // Load saved admin draft timings only when signed in as admin
   useEffect(() => {
     if (!storageKey || typeof window === "undefined") {
       setCustomTimings({});
@@ -163,7 +206,6 @@ export function LyricsViewer({
     }
   }
 
-  // Merge DB `time` with any just-saved override and admin draft timings
   const effectiveTimings = useMemo(() => {
     const map: TimingMap = {};
     const savedOverride = activeTranslation
@@ -173,7 +215,10 @@ export function LyricsViewer({
     for (const entry of lines) {
       if (isAdmin && typeof customTimings[entry.line] === "number") {
         map[entry.line] = customTimings[entry.line];
-      } else if (savedOverride && typeof savedOverride[entry.line] === "number") {
+      } else if (
+        savedOverride &&
+        typeof savedOverride[entry.line] === "number"
+      ) {
         map[entry.line] = savedOverride[entry.line];
       } else if (typeof entry.time === "number") {
         map[entry.line] = entry.time;
@@ -194,7 +239,6 @@ export function LyricsViewer({
     [lines, effectiveTimings]
   );
 
-  // Determine the currently active synced lyric line
   const activeSyncedLine = useMemo(() => {
     if (timedEntries.length === 0) {
       return null;
@@ -213,7 +257,6 @@ export function LyricsViewer({
     return matched;
   }, [timedEntries, currentTime, isPlaying]);
 
-  // Auto-scroll active lyric line into view during playback
   useEffect(() => {
     if (!autoScroll || !isPlaying || activeSyncedLine === null) {
       return;
@@ -238,7 +281,6 @@ export function LyricsViewer({
     setSyncCursor((prev) => Math.min(prev + 1, lines.length - 1));
   }, [isAdmin, lines, syncCursor, currentTime, customTimings]);
 
-  // Keyboard shortcut (Space) when Admin Sync Mode is active
   useEffect(() => {
     if (!isAdmin || !syncMode) {
       return;
@@ -262,7 +304,6 @@ export function LyricsViewer({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isAdmin, syncMode, stampNextLine]);
 
-  // Close footnote popover on Escape or outside click
   useEffect(() => {
     if (openNoteLine === null) {
       return;
@@ -288,6 +329,35 @@ export function LyricsViewer({
       document.removeEventListener("mousedown", handleMouseDown);
     };
   }, [openNoteLine]);
+
+  const rawBlocks = useMemo(() => {
+    const jpText = lines.map((l) => l.jp || "—").join("\n");
+    const romajiText = lines.map((l) => l.romaji || "—").join("\n");
+    const enText = lines.map((l) => l.en || "—").join("\n");
+    const allFootnotes = lines.flatMap((l) =>
+      parseFootnotes(l.note).map((noteText) => ({
+        line: l.line,
+        noteText,
+      }))
+    );
+
+    const sections: Array<{ label: string; text: string }> = [];
+    if (showJp) {
+      sections.push({ label: "Japanese (日本語)", text: jpText });
+    }
+    if (showRomaji) {
+      sections.push({ label: "Romaji", text: romajiText });
+    }
+    if (showEn) {
+      sections.push({ label: "English", text: enText });
+    }
+
+    const combinedText = sections
+      .map((sec) => `[${sec.label}]\n${sec.text}`)
+      .join("\n\n");
+
+    return { jpText, romajiText, enText, allFootnotes, combinedText };
+  }, [lines, showJp, showRomaji, showEn]);
 
   const enabledCount = Number(showJp) + Number(showRomaji) + Number(showEn);
 
@@ -335,6 +405,16 @@ export function LyricsViewer({
     delete next[target.line];
     persistTimings(next);
     setSyncCursor(prevIdx);
+  }
+
+  async function handleCopyText(key: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(null), 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
   }
 
   async function handleSaveSyncToDatabase() {
@@ -418,7 +498,7 @@ export function LyricsViewer({
   return (
     <div className="space-y-6">
       {/* Dedicated Linked YouTube Video Section */}
-      {videoId && youtubeUrl ? (
+      {videoId && activeYoutubeUrl ? (
         <section
           id="video-player"
           aria-label="Linked YouTube video and lyric sync"
@@ -428,8 +508,8 @@ export function LyricsViewer({
           <div className="grid gap-6 p-5 lg:grid-cols-[1.15fr_0.85fr] lg:p-6">
             <YouTubeSyncPlayer
               videoId={videoId}
-              youtubeUrl={youtubeUrl}
-              songTitle={songTitle}
+              youtubeUrl={activeYoutubeUrl}
+              songTitle={`${songTitle} (${selectedVersion})`}
               seekRequest={seekRequest}
               onTimeUpdate={(t, playing, dur) => {
                 setCurrentTime(t);
@@ -459,7 +539,7 @@ export function LyricsViewer({
                   {timedEntries.length > 0
                     ? "Lyrics highlight automatically while the video plays. Click any line's timestamp pill to jump straight to that moment."
                     : isAdmin
-                      ? "No timestamps are saved on this translation yet. Use Admin Sync Studio below to stamp timings and save them for all visitors."
+                      ? "No timestamps are saved on this version yet. Use Admin Sync Studio below to stamp timings and save them for all visitors."
                       : "Watch the linked video directly alongside the lyrics below."}
                 </p>
 
@@ -594,324 +674,455 @@ export function LyricsViewer({
 
       {/* Controls Toolbar */}
       <section className="space-y-5">
-        <div className="mint-card flex flex-col gap-4 rounded-2xl p-4 lg:flex-row lg:items-center lg:justify-between">
-          {/* Script Toggles & Layout Mode */}
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#0d7a61]">
-              <Languages className="h-3.5 w-3.5" />
-              Scripts
-            </span>
+        <div className="mint-card flex flex-col gap-4 rounded-2xl p-4">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            {/* Script Toggles & Layout Mode */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#0d7a61]">
+                <Languages className="h-3.5 w-3.5" />
+                Scripts
+              </span>
 
-            <button
-              type="button"
-              aria-pressed={showJp}
-              onClick={() => toggleScript(showJp, setShowJp)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
-                showJp
-                  ? "border border-[#1e292b]/20 bg-[#aaf2dc] text-[#0f3d33] shadow-[2px_2px_0px_#1e292b]"
-                  : "border border-[#bfeede] bg-[#f5fdfb] text-[#4b635e] hover:bg-[#daf9ef]"
-              }`}
-            >
-              <span className="font-jp">日本語</span>
-            </button>
-
-            <button
-              type="button"
-              aria-pressed={showRomaji}
-              onClick={() => toggleScript(showRomaji, setShowRomaji)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
-                showRomaji
-                  ? "border border-[#1e292b]/20 bg-[#aaf2dc] text-[#0f3d33] shadow-[2px_2px_0px_#1e292b]"
-                  : "border border-[#bfeede] bg-[#f5fdfb] text-[#4b635e] hover:bg-[#daf9ef]"
-              }`}
-            >
-              Romaji
-            </button>
-
-            <button
-              type="button"
-              aria-pressed={showEn}
-              onClick={() => toggleScript(showEn, setShowEn)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
-                showEn
-                  ? "border border-[#1e292b]/20 bg-[#aaf2dc] text-[#0f3d33] shadow-[2px_2px_0px_#1e292b]"
-                  : "border border-[#bfeede] bg-[#f5fdfb] text-[#4b635e] hover:bg-[#daf9ef]"
-              }`}
-            >
-              English
-            </button>
-
-            <div className="mx-1 hidden h-5 w-px bg-[#bfeede] sm:block" />
-
-            <div
-              role="group"
-              aria-label="Lyrics layout view"
-              className="inline-flex rounded-xl border border-[#9adcc7] bg-[#effbf7] p-0.5"
-            >
               <button
                 type="button"
-                onClick={() => setViewMode("side-by-side")}
-                aria-pressed={viewMode === "side-by-side"}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold transition-colors ${
-                  viewMode === "side-by-side"
-                    ? "bg-[#aaf2dc] text-[#0f3d33] shadow-xs"
-                    : "text-[#4b635e] hover:text-[#0f3d33]"
+                aria-pressed={showJp}
+                onClick={() => toggleScript(showJp, setShowJp)}
+                className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
+                  showJp
+                    ? "border border-[#1e292b]/20 bg-[#aaf2dc] text-[#0f3d33] shadow-[2px_2px_0px_#1e292b]"
+                    : "border border-[#bfeede] bg-[#f5fdfb] text-[#4b635e] hover:bg-[#daf9ef]"
                 }`}
               >
-                <Columns2 className="h-3.5 w-3.5" />
-                <span>Side-by-side</span>
+                <span className="font-jp">日本語</span>
               </button>
+
               <button
                 type="button"
-                onClick={() => setViewMode("stacked")}
-                aria-pressed={viewMode === "stacked"}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold transition-colors ${
-                  viewMode === "stacked"
-                    ? "bg-[#aaf2dc] text-[#0f3d33] shadow-xs"
-                    : "text-[#4b635e] hover:text-[#0f3d33]"
+                aria-pressed={showRomaji}
+                onClick={() => toggleScript(showRomaji, setShowRomaji)}
+                className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
+                  showRomaji
+                    ? "border border-[#1e292b]/20 bg-[#aaf2dc] text-[#0f3d33] shadow-[2px_2px_0px_#1e292b]"
+                    : "border border-[#bfeede] bg-[#f5fdfb] text-[#4b635e] hover:bg-[#daf9ef]"
                 }`}
               >
-                <Rows3 className="h-3.5 w-3.5" />
-                <span>Stacked</span>
+                Romaji
               </button>
-            </div>
-          </div>
 
-          {/* Translation Selector Dropdown */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <label
-              htmlFor="translation-select"
-              className="text-xs font-bold uppercase tracking-wider text-[#0d7a61]"
-            >
-              Translation ({translations.length})
-            </label>
-            <select
-              id="translation-select"
-              value={activeTranslation?.id ?? ""}
-              onChange={(e) => {
-                setSelectedTranslationId(e.target.value);
-                setOpenNoteLine(null);
-              }}
-              className="min-w-[230px] rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3 py-1.5 text-sm font-semibold text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
-            >
-              {translations.map((translation) => (
-                <option key={translation.id} value={translation.id}>
-                  {translation.version_label}
-                  {translation.translator_name
-                    ? ` — ${translation.translator_name}`
-                    : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
+              <button
+                type="button"
+                aria-pressed={showEn}
+                onClick={() => toggleScript(showEn, setShowEn)}
+                className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
+                  showEn
+                    ? "border border-[#1e292b]/20 bg-[#aaf2dc] text-[#0f3d33] shadow-[2px_2px_0px_#1e292b]"
+                    : "border border-[#bfeede] bg-[#f5fdfb] text-[#4b635e] hover:bg-[#daf9ef]"
+                }`}
+              >
+                English
+              </button>
 
-        {/* Side-by-side Column Header */}
-        {viewMode === "side-by-side" && lines.length > 0 ? (
-          <div className="hidden rounded-xl border border-[#9adcc7] bg-[#dff9f0] px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-[#0f3d33] md:grid md:grid-cols-[4rem_1fr_auto] md:items-center md:gap-4">
-            <span>Line</span>
-            <div className={`grid gap-6 ${sideBySideGridClass}`}>
-              {showJp ? <span className="font-jp">日本語</span> : null}
-              {showRomaji ? <span>Romaji</span> : null}
-              {showEn ? <span>English</span> : null}
-            </div>
-            <span className="w-16 text-right">Notes</span>
-          </div>
-        ) : null}
+              <div className="mx-1 hidden h-5 w-px bg-[#bfeede] sm:block" />
 
-        {/* Lyrics Lines */}
-        <div className="mint-card divide-y divide-[#e3f8f1] overflow-visible rounded-2xl">
-          {lines.length === 0 ? (
-            <div className="p-8 text-center text-sm text-[#4b635e]">
-              This translation has no lyric lines recorded yet.
-            </div>
-          ) : (
-            lines.map((entry, index) => {
-              const footnotes = parseFootnotes(entry.note);
-              const noteCount = footnotes.length;
-              const isOpen = openNoteLine === entry.line;
-              const lineTime = effectiveTimings[entry.line];
-              const hasTime = typeof lineTime === "number";
-              const isCurrentSynced = activeSyncedLine === entry.line;
-
-              return (
-                <div
-                  key={`${activeTranslation?.id}-${entry.line}-${index}`}
-                  ref={(el) => {
-                    lineRefs.current[entry.line] = el;
-                  }}
-                  className={`group relative grid grid-cols-[3.5rem_1fr_auto] items-start gap-3 px-4 py-4 transition-colors sm:grid-cols-[4rem_1fr_auto] sm:gap-4 sm:px-6 sm:py-5 ${
-                    isCurrentSynced
-                      ? "bg-[#aaf2dc]/45 ring-2 ring-[#0d7a61] ring-inset"
-                      : "hover:bg-[#f5fdfb]"
+              <div
+                role="group"
+                aria-label="Lyrics layout view"
+                className="inline-flex rounded-xl border border-[#9adcc7] bg-[#effbf7] p-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => setViewMode("side-by-side")}
+                  aria-pressed={viewMode === "side-by-side"}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold transition-colors ${
+                    viewMode === "side-by-side"
+                      ? "bg-[#aaf2dc] text-[#0f3d33] shadow-xs"
+                      : "text-[#4b635e] hover:text-[#0f3d33]"
                   }`}
                 >
-                  {/* Line Number + Optional Sync Timestamp */}
-                  <div className="flex flex-col items-start gap-1.5 pt-1 select-none">
-                    <span className="font-mono text-xs font-bold text-[#4b635e]">
-                      {String(entry.line).padStart(2, "0")}
-                    </span>
+                  <Columns2 className="h-3.5 w-3.5" />
+                  <span>Side-by-side</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("raw")}
+                  aria-pressed={viewMode === "raw"}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold transition-colors ${
+                    viewMode === "raw"
+                      ? "bg-[#aaf2dc] text-[#0f3d33] shadow-xs"
+                      : "text-[#4b635e] hover:text-[#0f3d33]"
+                  }`}
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>Raw</span>
+                </button>
+              </div>
+            </div>
 
-                    {isCurrentSynced ? (
-                      <span className="rounded bg-[#0f3d33] px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider text-[#aaf2dc]">
-                        NOW
-                      </span>
-                    ) : null}
+            {/* Translation Selector Dropdown */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label
+                htmlFor="translation-select"
+                className="text-xs font-bold uppercase tracking-wider text-[#0d7a61]"
+              >
+                Translation ({versionTranslations.length})
+              </label>
+              <select
+                id="translation-select"
+                value={activeTranslation?.id ?? ""}
+                onChange={(e) => {
+                  setSelectedTranslationId(e.target.value);
+                  setOpenNoteLine(null);
+                }}
+                className="min-w-[230px] rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3 py-1.5 text-sm font-semibold text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
+              >
+                {versionTranslations.map((translation) => (
+                  <option key={translation.id} value={translation.id}>
+                    {translation.version_label}
+                    {translation.translator_name
+                      ? ` — ${translation.translator_name}`
+                      : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
 
-                    {hasTime && videoId ? (
-                      <button
-                        type="button"
-                        onClick={() => handleSeekToLine(lineTime)}
-                        title={`Jump video to ${formatTimestamp(lineTime)}`}
-                        className="inline-flex items-center gap-1 rounded-md border border-[#9adcc7] bg-[#effbf7] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#0d7a61] hover:bg-[#aaf2dc] hover:text-[#0f3d33]"
-                      >
-                        <Clock className="h-2.5 w-2.5" />
-                        <span>{formatTimestamp(lineTime)}</span>
-                      </button>
-                    ) : isAdmin && syncMode && videoId ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const rounded = Math.round(currentTime * 10) / 10;
-                          persistTimings({
-                            ...customTimings,
-                            [entry.line]: rounded,
-                          });
-                          setSyncCursor(Math.min(index + 1, lines.length - 1));
-                        }}
-                        className="rounded-md border border-dashed border-[#0d7a61] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#0d7a61] hover:bg-[#aaf2dc]"
-                      >
-                        +stamp
-                      </button>
-                    ) : null}
-                  </div>
-
-                  {/* Script Content */}
-                  {viewMode === "stacked" ? (
-                    <div className="min-w-0 space-y-1.5">
-                      {showJp ? (
-                        <p className="font-jp text-lg font-medium text-[#1e292b] sm:text-xl">
-                          {entry.jp || (
-                            <span className="text-sm text-[#74938c] italic">
-                              —
-                            </span>
-                          )}
-                        </p>
-                      ) : null}
-                      {showRomaji ? (
-                        <p className="font-romaji text-sm font-semibold text-[#0d7a61] sm:text-[15px]">
-                          {entry.romaji || (
-                            <span className="text-[#74938c] italic">—</span>
-                          )}
-                        </p>
-                      ) : null}
-                      {showEn ? (
-                        <p className="font-en text-sm text-[#2d403d] sm:text-base">
-                          {entry.en || (
-                            <span className="text-[#74938c] italic">—</span>
-                          )}
-                        </p>
-                      ) : null}
-                    </div>
-                  ) : (
-                    <div
-                      className={`grid min-w-0 grid-cols-1 gap-3 md:gap-6 ${sideBySideGridClass}`}
-                    >
-                      {showJp ? (
-                        <p className="font-jp text-base font-medium text-[#1e292b] sm:text-lg">
-                          {entry.jp || (
-                            <span className="text-sm text-[#74938c] italic">
-                              —
-                            </span>
-                          )}
-                        </p>
-                      ) : null}
-                      {showRomaji ? (
-                        <p className="font-romaji text-sm font-semibold text-[#0d7a61] sm:text-[15px]">
-                          {entry.romaji || (
-                            <span className="text-[#74938c] italic">—</span>
-                          )}
-                        </p>
-                      ) : null}
-                      {showEn ? (
-                        <p className="font-en text-sm text-[#2d403d] sm:text-[15px]">
-                          {entry.en || (
-                            <span className="text-[#74938c] italic">—</span>
-                          )}
-                        </p>
-                      ) : null}
-                    </div>
-                  )}
-
-                  {/* Footnote Popover Trigger (displays footnote COUNT on this line) */}
-                  <div
-                    data-footnote-container="true"
-                    className="relative flex w-16 justify-end pt-0.5"
-                  >
-                    {noteCount > 0 ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setOpenNoteLine(isOpen ? null : entry.line)
-                          }
-                          aria-expanded={isOpen}
-                          aria-label={`${noteCount} ${noteCount === 1 ? "footnote" : "footnotes"} on line ${entry.line}`}
-                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0d7a61] ${
-                            isOpen
-                              ? "border-[#1e292b] bg-[#aaf2dc] text-[#0f3d33] shadow-[2px_2px_0px_#1e292b]"
-                              : "border-[#9adcc7] bg-[#effbf7] text-[#0f3d33] hover:bg-[#aaf2dc]"
-                          }`}
-                        >
-                          <MessageSquareText className="h-3 w-3" />
-                          <span>{noteCount}</span>
-                        </button>
-
-                        {isOpen ? (
-                          <div
-                            role="dialog"
-                            aria-label={`${noteCount} ${noteCount === 1 ? "footnote" : "footnotes"} for line ${entry.line}`}
-                            className="absolute top-9 right-0 z-30 w-72 rounded-2xl border-2 border-[#1e292b] bg-white p-4 text-left shadow-[4px_4px_0px_#aaf2dc] sm:w-84"
-                          >
-                            <div className="flex items-center justify-between gap-2 border-b border-[#dff9f0] pb-2">
-                              <div className="flex items-center gap-2">
-                                <span className="text-xs font-bold uppercase tracking-wider text-[#0d7a61]">
-                                  {noteCount}{" "}
-                                  {noteCount === 1 ? "Footnote" : "Footnotes"}
-                                </span>
-                                <span className="font-mono text-[11px] text-[#5e7872]">
-                                  Line {entry.line}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setOpenNoteLine(null)}
-                                aria-label="Close footnote"
-                                className="rounded-md p-1 text-[#4b635e] hover:bg-[#daf9ef] hover:text-[#0f3d33]"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                            <ul className="mt-2.5 space-y-2 text-sm leading-relaxed text-[#1e292b]">
-                              {footnotes.map((footnoteText, fnIdx) => (
-                                <li
-                                  key={fnIdx}
-                                  className="rounded-lg bg-[#f5fdfb] px-2.5 py-1.5 ring-1 ring-[#dff9f0]"
-                                >
-                                  {footnoteText}
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        ) : null}
-                      </>
-                    ) : null}
-                  </div>
-                </div>
+          {/* Song Version Switcher */}
+          <div className="flex flex-wrap items-center gap-2 border-t border-[#e3f8f1] pt-3">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#0d7a61]">
+              <Layers className="h-3.5 w-3.5" />
+              Version
+            </span>
+            {availableVersions.map((ver) => {
+              const isSelected = ver === selectedVersion;
+              return (
+                <button
+                  key={ver}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    setSelectedVersion(ver);
+                    setOpenNoteLine(null);
+                  }}
+                  className={`rounded-full border px-3 py-1 text-xs font-bold transition-all ${
+                    isSelected
+                      ? "border-[#1e292b] bg-[#aaf2dc] text-[#0f3d33] shadow-[2px_2px_0px_#1e292b]"
+                      : "border-[#c8cdfa] bg-[#eef0ff] text-[#373b78] hover:bg-[#dfe3ff]"
+                  }`}
+                >
+                  {ver}
+                </button>
               );
-            })
-          )}
+            })}
+          </div>
         </div>
+
+        {/* Side-by-side View */}
+        {viewMode === "side-by-side" ? (
+          <>
+            {lines.length > 0 ? (
+              <div className="hidden rounded-xl border border-[#9adcc7] bg-[#dff9f0] px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-[#0f3d33] md:grid md:grid-cols-[4rem_1fr_auto] md:items-center md:gap-4">
+                <span>Line</span>
+                <div className={`grid gap-6 ${sideBySideGridClass}`}>
+                  {showJp ? <span className="font-jp">日本語</span> : null}
+                  {showRomaji ? <span>Romaji</span> : null}
+                  {showEn ? <span>English</span> : null}
+                </div>
+                <span className="w-16 text-right">Notes</span>
+              </div>
+            ) : null}
+
+            <div className="mint-card divide-y divide-[#e3f8f1] overflow-visible rounded-2xl">
+              {lines.length === 0 ? (
+                <div className="p-8 text-center text-sm text-[#4b635e]">
+                  This translation has no lyric lines recorded yet.
+                </div>
+              ) : (
+                lines.map((entry, index) => {
+                  const footnotes = parseFootnotes(entry.note);
+                  const noteCount = footnotes.length;
+                  const isOpen = openNoteLine === entry.line;
+                  const lineTime = effectiveTimings[entry.line];
+                  const hasTime = typeof lineTime === "number";
+                  const isCurrentSynced = activeSyncedLine === entry.line;
+
+                  return (
+                    <div
+                      key={`${activeTranslation?.id}-${entry.line}-${index}`}
+                      ref={(el) => {
+                        lineRefs.current[entry.line] = el;
+                      }}
+                      className={`group relative grid grid-cols-[3.5rem_1fr_auto] items-start gap-3 px-4 py-4 transition-colors sm:grid-cols-[4rem_1fr_auto] sm:gap-4 sm:px-6 sm:py-5 ${
+                        isCurrentSynced
+                          ? "bg-[#aaf2dc]/45 ring-2 ring-[#0d7a61] ring-inset"
+                          : "hover:bg-[#f5fdfb]"
+                      }`}
+                    >
+                      {/* Line Number + Optional Sync Timestamp */}
+                      <div className="flex flex-col items-start gap-1.5 pt-1 select-none">
+                        <span className="font-mono text-xs font-bold text-[#4b635e]">
+                          {String(entry.line).padStart(2, "0")}
+                        </span>
+
+                        {isCurrentSynced ? (
+                          <span className="rounded bg-[#0f3d33] px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider text-[#aaf2dc]">
+                            NOW
+                          </span>
+                        ) : null}
+
+                        {hasTime && videoId ? (
+                          <button
+                            type="button"
+                            onClick={() => handleSeekToLine(lineTime)}
+                            title={`Jump video to ${formatTimestamp(lineTime)}`}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#9adcc7] bg-[#effbf7] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#0d7a61] hover:bg-[#aaf2dc] hover:text-[#0f3d33]"
+                          >
+                            <Clock className="h-2.5 w-2.5" />
+                            <span>{formatTimestamp(lineTime)}</span>
+                          </button>
+                        ) : isAdmin && syncMode && videoId ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const rounded = Math.round(currentTime * 10) / 10;
+                              persistTimings({
+                                ...customTimings,
+                                [entry.line]: rounded,
+                              });
+                              setSyncCursor(
+                                Math.min(index + 1, lines.length - 1)
+                              );
+                            }}
+                            className="rounded-md border border-dashed border-[#0d7a61] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#0d7a61] hover:bg-[#aaf2dc]"
+                          >
+                            +stamp
+                          </button>
+                        ) : null}
+                      </div>
+
+                      {/* Script Content */}
+                      <div
+                        className={`grid min-w-0 grid-cols-1 gap-3 md:gap-6 ${sideBySideGridClass}`}
+                      >
+                        {showJp ? (
+                          <p className="font-jp text-base font-medium text-[#1e292b] sm:text-lg">
+                            {entry.jp || (
+                              <span className="text-sm text-[#74938c] italic">
+                                —
+                              </span>
+                            )}
+                          </p>
+                        ) : null}
+                        {showRomaji ? (
+                          <p className="font-romaji text-sm font-semibold text-[#0d7a61] sm:text-[15px]">
+                            {entry.romaji || (
+                              <span className="text-[#74938c] italic">—</span>
+                            )}
+                          </p>
+                        ) : null}
+                        {showEn ? (
+                          <p className="font-en text-sm text-[#2d403d] sm:text-[15px]">
+                            {entry.en || (
+                              <span className="text-[#74938c] italic">—</span>
+                            )}
+                          </p>
+                        ) : null}
+                      </div>
+
+                      {/* Footnote Popover Trigger */}
+                      <div
+                        data-footnote-container="true"
+                        className="relative flex w-16 justify-end pt-0.5"
+                      >
+                        {noteCount > 0 ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenNoteLine(isOpen ? null : entry.line)
+                              }
+                              aria-expanded={isOpen}
+                              aria-label={`${noteCount} ${noteCount === 1 ? "footnote" : "footnotes"} on line ${entry.line}`}
+                              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0d7a61] ${
+                                isOpen
+                                  ? "border-[#1e292b] bg-[#aaf2dc] text-[#0f3d33] shadow-[2px_2px_0px_#1e292b]"
+                                  : "border-[#9adcc7] bg-[#effbf7] text-[#0f3d33] hover:bg-[#aaf2dc]"
+                              }`}
+                            >
+                              <MessageSquareText className="h-3 w-3" />
+                              <span>{noteCount}</span>
+                            </button>
+
+                            {isOpen ? (
+                              <div
+                                role="dialog"
+                                aria-label={`${noteCount} ${noteCount === 1 ? "footnote" : "footnotes"} for line ${entry.line}`}
+                                className="absolute top-9 right-0 z-30 w-72 rounded-2xl border-2 border-[#1e292b] bg-white p-4 text-left shadow-[4px_4px_0px_#aaf2dc] sm:w-84"
+                              >
+                                <div className="flex items-center justify-between gap-2 border-b border-[#dff9f0] pb-2">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-xs font-bold uppercase tracking-wider text-[#0d7a61]">
+                                      {noteCount}{" "}
+                                      {noteCount === 1
+                                        ? "Footnote"
+                                        : "Footnotes"}
+                                    </span>
+                                    <span className="font-mono text-[11px] text-[#5e7872]">
+                                      Line {entry.line}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setOpenNoteLine(null)}
+                                    aria-label="Close footnote"
+                                    className="rounded-md p-1 text-[#4b635e] hover:bg-[#daf9ef] hover:text-[#0f3d33]"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                                <ul className="mt-2.5 space-y-2 text-sm leading-relaxed text-[#1e292b]">
+                                  {footnotes.map((footnoteText, fnIdx) => (
+                                    <li
+                                      key={fnIdx}
+                                      className="rounded-lg bg-[#f5fdfb] px-2.5 py-1.5 ring-1 ring-[#dff9f0]"
+                                    >
+                                      {footnoteText}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            ) : null}
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </>
+        ) : (
+          /* Raw Plain-Text View */
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <p className="text-xs font-bold text-[#4b635e]">
+                Plain-text copyable blocks ({selectedVersion} ·{" "}
+                {lines.length} lines)
+              </p>
+              <button
+                type="button"
+                onClick={() => handleCopyText("all", rawBlocks.combinedText)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#9adcc7] bg-white px-3 py-1.5 text-xs font-bold text-[#0f3d33] hover:bg-[#aaf2dc]"
+              >
+                {copiedKey === "all" ? (
+                  <Check className="h-3.5 w-3.5 text-[#0d7a61]" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {copiedKey === "all" ? "Copied All!" : "Copy All Enabled"}
+                </span>
+              </button>
+            </div>
+
+            <div className={`grid gap-4 ${sideBySideGridClass}`}>
+              {showJp ? (
+                <div className="mint-card flex flex-col rounded-2xl p-5">
+                  <div className="mb-3 flex items-center justify-between border-b border-[#e3f8f1] pb-2">
+                    <span className="font-jp text-xs font-extrabold uppercase tracking-wider text-[#0d7a61]">
+                      日本語 (Original)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyText("jp", rawBlocks.jpText)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#bfeede] bg-[#f5fdfb] px-2 py-1 text-[11px] font-bold text-[#0f3d33] hover:bg-[#aaf2dc]"
+                    >
+                      {copiedKey === "jp" ? (
+                        <Check className="h-3 w-3 text-[#0d7a61]" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      <span>{copiedKey === "jp" ? "Copied" : "Copy"}</span>
+                    </button>
+                  </div>
+                  <pre className="font-jp overflow-x-auto whitespace-pre-wrap text-sm text-[#1e292b]">
+                    {rawBlocks.jpText}
+                  </pre>
+                </div>
+              ) : null}
+
+              {showRomaji ? (
+                <div className="mint-card flex flex-col rounded-2xl p-5">
+                  <div className="mb-3 flex items-center justify-between border-b border-[#e3f8f1] pb-2">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-[#0d7a61]">
+                      Romaji
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyText("romaji", rawBlocks.romajiText)
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#bfeede] bg-[#f5fdfb] px-2 py-1 text-[11px] font-bold text-[#0f3d33] hover:bg-[#aaf2dc]"
+                    >
+                      {copiedKey === "romaji" ? (
+                        <Check className="h-3 w-3 text-[#0d7a61]" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      <span>{copiedKey === "romaji" ? "Copied" : "Copy"}</span>
+                    </button>
+                  </div>
+                  <pre className="font-romaji overflow-x-auto whitespace-pre-wrap text-sm text-[#0f3d33]">
+                    {rawBlocks.romajiText}
+                  </pre>
+                </div>
+              ) : null}
+
+              {showEn ? (
+                <div className="mint-card flex flex-col rounded-2xl p-5">
+                  <div className="mb-3 flex items-center justify-between border-b border-[#e3f8f1] pb-2">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-[#0d7a61]">
+                      English
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyText("en", rawBlocks.enText)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#bfeede] bg-[#f5fdfb] px-2 py-1 text-[11px] font-bold text-[#0f3d33] hover:bg-[#aaf2dc]"
+                    >
+                      {copiedKey === "en" ? (
+                        <Check className="h-3 w-3 text-[#0d7a61]" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      <span>{copiedKey === "en" ? "Copied" : "Copy"}</span>
+                    </button>
+                  </div>
+                  <pre className="font-en overflow-x-auto whitespace-pre-wrap text-sm text-[#2d403d]">
+                    {rawBlocks.enText}
+                  </pre>
+                </div>
+              ) : null}
+            </div>
+
+            {rawBlocks.allFootnotes.length > 0 ? (
+              <div className="mint-card rounded-2xl p-5">
+                <h3 className="mb-3 text-xs font-extrabold uppercase tracking-wider text-[#0d7a61]">
+                  Translator Footnotes ({rawBlocks.allFootnotes.length})
+                </h3>
+                <ul className="space-y-1.5 text-sm text-[#1e292b]">
+                  {rawBlocks.allFootnotes.map((fn, idx) => (
+                    <li key={idx} className="flex gap-2">
+                      <span className="shrink-0 font-mono text-xs font-bold text-[#0d7a61]">
+                        Line {fn.line}:
+                      </span>
+                      <span>{fn.noteText}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        )}
       </section>
     </div>
   );

@@ -13,7 +13,10 @@ export default async function HomePage() {
       .eq("status", "approved")
       .order("release_year", { ascending: false, nullsFirst: false })
       .order("title_en", { ascending: true }),
-    supabase.from("translations").select("song_id").eq("status", "approved"),
+    supabase
+      .from("translations")
+      .select("song_id, song_version")
+      .eq("status", "approved"),
   ]);
 
   if (songsResult.error) {
@@ -26,14 +29,27 @@ export default async function HomePage() {
   }
 
   const translationCounts: Record<string, number> = {};
+  const versionSets: Record<string, Set<string>> = {};
+
   for (const row of translationsResult.data ?? []) {
     translationCounts[row.song_id] = (translationCounts[row.song_id] ?? 0) + 1;
+    if (!versionSets[row.song_id]) {
+      versionSets[row.song_id] = new Set();
+    }
+    const ver = row.song_version?.trim() || "Full";
+    versionSets[row.song_id].add(ver);
+  }
+
+  const songVersions: Record<string, string[]> = {};
+  for (const [songId, set] of Object.entries(versionSets)) {
+    songVersions[songId] = Array.from(set);
   }
 
   return (
     <SongDirectory
       songs={songsResult.data ?? []}
       translationCounts={translationCounts}
+      songVersions={songVersions}
     />
   );
 }

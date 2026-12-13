@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileText,
   Filter,
+  Layers,
   PlayCircle,
   PlusCircle,
   Search,
@@ -16,16 +17,22 @@ import {
   X,
 } from "lucide-react";
 import type { SongRow } from "@/types/database";
-import { getYouTubeThumbnailUrl, getYouTubeVideoId } from "@/lib/youtube";
+import {
+  getSongBannerUrl,
+  getYouTubeThumbnailUrl,
+  getYouTubeVideoId,
+} from "@/lib/youtube";
 
 interface SongDirectoryProps {
   songs: SongRow[];
   translationCounts: Record<string, number>;
+  songVersions: Record<string, string[]>;
 }
 
 export function SongDirectory({
   songs,
   translationCounts,
+  songVersions,
 }: SongDirectoryProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedProducer, setSelectedProducer] = useState("ALL");
@@ -262,22 +269,55 @@ export function SongDirectory({
         >
           {filteredSongs.map((song, idx) => {
             const count = translationCounts[song.id] ?? 0;
+            const versions = songVersions[song.id] ?? [];
             const displayMainTitle = song.title_en || song.title_jp;
             const hasVideo = Boolean(getYouTubeVideoId(song.youtube_url));
+            const bannerSrc = getSongBannerUrl(
+              song.banner_url,
+              song.youtube_url
+            );
 
             return (
               <Link
                 key={song.id}
                 href={`/songs/${song.slug}`}
-                className="mint-card group flex flex-col justify-between rounded-2xl p-5 transition-all hover:-translate-y-0.5 hover:border-[#0d7a61] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0d7a61]"
+                className="mint-card group relative flex flex-col justify-between overflow-hidden rounded-2xl p-5 transition-all hover:-translate-y-0.5 hover:border-[#0d7a61] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0d7a61]"
               >
-                <div className="space-y-3">
+                {/* Half-transparent fading banner backdrop (custom banner or YouTube thumbnail fallback) */}
+                {bannerSrc ? (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+                  >
+                    <img
+                      src={bannerSrc}
+                      alt=""
+                      loading="lazy"
+                      className="h-full w-full object-cover object-center opacity-35 transition-transform duration-500 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-r from-white/95 via-white/82 to-white/35" />
+                  </div>
+                ) : null}
+
+                <div className="relative z-10 space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="rounded-md bg-[#effbf7] px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-[#0d7a61] ring-1 ring-[#bfeede]">
-                      NO.{String(idx + 1).padStart(2, "0")}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-md bg-[#effbf7]/95 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-[#0d7a61] ring-1 ring-[#bfeede]">
+                        NO.{String(idx + 1).padStart(2, "0")}
+                      </span>
+                      {versions.map((ver) => (
+                        <span
+                          key={ver}
+                          className="inline-flex items-center gap-1 rounded-md bg-[#eef0ff]/95 px-2 py-0.5 font-mono text-[10px] font-bold text-[#373b78] ring-1 ring-[#c8cdfa]"
+                        >
+                          <Layers className="h-2.5 w-2.5" />
+                          {ver}
+                        </span>
+                      ))}
+                    </div>
+
                     {song.release_year ? (
-                      <span className="rounded-lg bg-[#fffbe6] px-2.5 py-0.5 font-mono text-xs font-bold text-[#5e5018] ring-1 ring-[#eadb96]">
+                      <span className="rounded-lg bg-[#fffbe6]/95 px-2.5 py-0.5 font-mono text-xs font-bold text-[#5e5018] ring-1 ring-[#eadb96]">
                         {song.release_year}
                       </span>
                     ) : null}
@@ -291,7 +331,7 @@ export function SongDirectory({
                       {displayMainTitle}
                     </h2>
                     {song.title_romaji ? (
-                      <p className="font-romaji truncate text-xs font-medium text-[#4b635e]">
+                      <p className="font-romaji truncate text-xs font-medium text-[#35524c]">
                         {song.title_romaji}
                       </p>
                     ) : null}
@@ -299,34 +339,34 @@ export function SongDirectory({
 
                   <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
                     {song.producer ? (
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#aaf2dc]/70 px-2.5 py-1 font-bold text-[#0f3d33] ring-1 ring-[#8fd7c1]">
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#aaf2dc]/85 px-2.5 py-1 font-bold text-[#0f3d33] ring-1 ring-[#8fd7c1] backdrop-blur-xs">
                         <Disc3 className="h-3 w-3" />
                         {song.producer}
                       </span>
                     ) : null}
                     {song.circle ? (
-                      <span className="rounded-lg bg-[#f5fdfb] px-2.5 py-1 font-semibold text-[#35524c] ring-1 ring-[#bfeede]">
+                      <span className="rounded-lg bg-white/90 px-2.5 py-1 font-semibold text-[#35524c] ring-1 ring-[#bfeede] backdrop-blur-xs">
                         {song.circle}
                       </span>
                     ) : null}
                   </div>
                 </div>
 
-                <div className="mt-5 flex items-center justify-between border-t border-[#e3f8f1] pt-3.5 text-xs">
-                  <div className="flex items-center gap-3 text-[#4b635e]">
-                    <span className="inline-flex items-center gap-1 font-semibold text-[#35524c]">
+                <div className="relative z-10 mt-5 flex items-center justify-between border-t border-[#d8f3ea] pt-3.5 text-xs">
+                  <div className="flex items-center gap-3 text-[#35524c]">
+                    <span className="inline-flex items-center gap-1 rounded-md bg-white/75 px-1.5 py-0.5 font-semibold text-[#1e292b]">
                       <FileText className="h-3.5 w-3.5 text-[#0d7a61]" />
                       {count} {count === 1 ? "translation" : "translations"}
                     </span>
                     {hasVideo ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#dff9f0] px-2 py-0.5 font-bold text-[#0d7a61]">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#dff9f0]/95 px-2 py-0.5 font-bold text-[#0d7a61] ring-1 ring-[#9adcc7]">
                         <PlayCircle className="h-3.5 w-3.5" />
                         Synced MV
                       </span>
                     ) : null}
                   </div>
 
-                  <span className="inline-flex items-center gap-1 font-bold text-[#0f3d33] transition-transform group-hover:translate-x-0.5 group-hover:text-[#0d7a61]">
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-white/85 px-2 py-0.5 font-bold text-[#0f3d33] transition-transform group-hover:translate-x-0.5 group-hover:bg-[#aaf2dc]">
                     <span>Read lyrics</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </span>

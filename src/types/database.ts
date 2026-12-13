@@ -6,6 +6,15 @@ export type Json =
   | { [key: string]: Json | undefined }
   | Json[];
 
+export const SONG_VERSION_PRESETS = [
+  "Full",
+  "Game",
+  "Long",
+  "Short",
+  "Acoustic",
+  "Remix",
+] as const;
+
 export type Database = {
   __InternalSupabase: {
     PostgrestVersion: "17.1";
@@ -14,6 +23,7 @@ export type Database = {
     Tables: {
       songs: {
         Row: {
+          banner_url: string | null;
           circle: string | null;
           created_at: string;
           id: string;
@@ -27,6 +37,7 @@ export type Database = {
           youtube_url: string | null;
         };
         Insert: {
+          banner_url?: string | null;
           circle?: string | null;
           created_at?: string;
           id?: string;
@@ -35,11 +46,12 @@ export type Database = {
           slug: string;
           status?: string;
           title_en?: string | null;
-          title_jp?: string;
+          title_jp: string;
           title_romaji?: string | null;
           youtube_url?: string | null;
         };
         Update: {
+          banner_url?: string | null;
           circle?: string | null;
           created_at?: string;
           id?: string;
@@ -60,27 +72,33 @@ export type Database = {
           id: string;
           lines: NonNullable<Json>;
           song_id: string;
+          song_version: string;
           status: string;
           translator_name: string | null;
           version_label: string;
+          youtube_url: string | null;
         };
         Insert: {
           created_at?: string;
           id?: string;
           lines?: NonNullable<Json>;
-          song_id?: string;
+          song_id: string;
+          song_version?: string;
           status?: string;
           translator_name?: string | null;
           version_label?: string;
+          youtube_url?: string | null;
         };
         Update: {
           created_at?: string;
           id?: string;
           lines?: NonNullable<Json>;
           song_id?: string;
+          song_version?: string;
           status?: string;
           translator_name?: string | null;
           version_label?: string;
+          youtube_url?: string | null;
         };
         Relationships: [
           {

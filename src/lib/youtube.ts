@@ -76,6 +76,31 @@ export function getYouTubeThumbnailUrl(
 }
 
 /**
+ * Resolves the song banner URL: uses a valid custom http(s) bannerUrl if provided,
+ * otherwise defaults to the linked YouTube video's thumbnail.
+ */
+export function getSongBannerUrl(
+  bannerUrl: string | null | undefined,
+  youtubeUrl: string | null | undefined
+): string | null {
+  if (bannerUrl) {
+    const trimmed = bannerUrl.trim();
+    if (trimmed) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          return parsed.toString();
+        }
+      } catch {
+        // Invalid custom banner URL -> fall back to YouTube thumbnail
+      }
+    }
+  }
+
+  return getYouTubeThumbnailUrl(youtubeUrl);
+}
+
+/**
  * Formats seconds into m:ss (e.g., 75.2 -> "1:15").
  */
 export function formatTimestamp(seconds: number): string {

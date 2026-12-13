@@ -19,7 +19,12 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { toSlug } from "@/lib/slugify";
-import type { Json, SongRow } from "@/types/database";
+import { getSongBannerUrl } from "@/lib/youtube";
+import {
+  SONG_VERSION_PRESETS,
+  type Json,
+  type SongRow,
+} from "@/types/database";
 
 type SongSummary = Pick<
   SongRow,
@@ -104,10 +109,13 @@ export function SubmitLyricsForm({
   const [circle, setCircle] = useState("");
   const [releaseYear, setReleaseYear] = useState("");
   const [youtubeUrl, setYoutubeUrl] = useState("");
+  const [bannerUrl, setBannerUrl] = useState("");
 
   // Translation metadata
   const [translatorName, setTranslatorName] = useState("");
   const [versionLabel, setVersionLabel] = useState("Standard");
+  const [songVersion, setSongVersion] = useState("Full");
+  const [versionYoutubeUrl, setVersionYoutubeUrl] = useState("");
 
   // Bulk lyrics helper
   const [bulkJp, setBulkJp] = useState("");
@@ -312,8 +320,11 @@ export function SubmitLyricsForm({
     setCircle("");
     setReleaseYear("");
     setYoutubeUrl("");
+    setBannerUrl("");
     setTranslatorName("");
     setVersionLabel("Standard");
+    setSongVersion("Full");
+    setVersionYoutubeUrl("");
     setBulkJp("");
     setBulkRomaji("");
     setBulkEn("");
@@ -385,6 +396,7 @@ export function SubmitLyricsForm({
           circle: circle.trim() || null,
           release_year: parsedYear,
           youtube_url: youtubeUrl.trim() || null,
+          banner_url: bannerUrl.trim() || null,
           status: "pending",
         });
 
@@ -406,6 +418,11 @@ export function SubmitLyricsForm({
           song_id: targetSongId,
           translator_name: translatorName.trim() || null,
           version_label: versionLabel.trim() || "Standard",
+          song_version: songVersion.trim() || "Full",
+          youtube_url:
+            mode === "existing-song"
+              ? versionYoutubeUrl.trim() || null
+              : null,
           lines: normalizedPayloadLines as unknown as NonNullable<Json>,
           status: "pending",
         });
@@ -770,6 +787,37 @@ export function SubmitLyricsForm({
                   className="w-full rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-sm text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
                 />
               </div>
+
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="banner-url"
+                  className="mb-1.5 block text-xs font-bold text-[#0f3d33]"
+                >
+                  Banner / Jacket Image URL (optional — defaults to YouTube
+                  thumbnail if blank)
+                </label>
+                <input
+                  id="banner-url"
+                  type="url"
+                  value={bannerUrl}
+                  onChange={(e) => setBannerUrl(e.target.value)}
+                  placeholder="https://... (rhythm game jacket, album cover, or custom thumbnail)"
+                  className="w-full rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-sm text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
+                />
+                {getSongBannerUrl(bannerUrl, youtubeUrl) ? (
+                  <div className="relative mt-2.5 h-16 overflow-hidden rounded-xl border border-[#bfeede] bg-white">
+                    <img
+                      src={getSongBannerUrl(bannerUrl, youtubeUrl) ?? ""}
+                      alt="Banner preview"
+                      className="h-full w-full object-cover opacity-40"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-r from-white/95 via-white/80 to-white/30" />
+                    <span className="relative z-10 flex h-full items-center px-3 text-xs font-bold text-[#0f3d33]">
+                      Banner Preview ({bannerUrl.trim() ? "Custom Image" : "YouTube Thumbnail Fallback"})
+                    </span>
+                  </div>
+                ) : null}
+              </div>
             </div>
           ) : (
             <div className="mt-6">
@@ -838,6 +886,58 @@ export function SubmitLyricsForm({
                 className="w-full rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-sm text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
               />
             </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="song-version"
+                className="mb-1.5 block text-xs font-bold text-[#0f3d33]"
+              >
+                Song Version (e.g. Full, Game, Long)
+              </label>
+              <div className="flex flex-wrap items-center gap-1.5 pb-2">
+                {SONG_VERSION_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setSongVersion(preset)}
+                    className={`rounded-full border px-3 py-1 text-xs font-bold transition-colors ${
+                      songVersion === preset
+                        ? "border-[#1e292b] bg-[#aaf2dc] text-[#0f3d33]"
+                        : "border-[#c8cdfa] bg-[#eef0ff] text-[#373b78] hover:bg-[#dfe3ff]"
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <input
+                id="song-version"
+                type="text"
+                value={songVersion}
+                onChange={(e) => setSongVersion(e.target.value)}
+                placeholder="Full"
+                className="w-full rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-sm text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none sm:max-w-xs"
+              />
+            </div>
+
+            {mode === "existing-song" ? (
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="version-youtube-url"
+                  className="mb-1.5 block text-xs font-bold text-[#0f3d33]"
+                >
+                  Version-Specific YouTube URL (optional)
+                </label>
+                <input
+                  id="version-youtube-url"
+                  type="url"
+                  value={versionYoutubeUrl}
+                  onChange={(e) => setVersionYoutubeUrl(e.target.value)}
+                  placeholder="https://youtu.be/... (only if this version has its own upload)"
+                  className="w-full rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-sm text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
+                />
+              </div>
+            ) : null}
           </div>
         </section>
 

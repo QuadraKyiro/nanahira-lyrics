@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { getServerAuthState } from "@/lib/supabase/admin";
-import { getYouTubeVideoId } from "@/lib/youtube";
+import { getSongBannerUrl, getYouTubeVideoId } from "@/lib/youtube";
 import { LyricsViewer } from "@/components/LyricsViewer";
 
 export const dynamic = "force-dynamic";
@@ -56,7 +56,11 @@ export default async function SongDetailPage({ params }: SongDetailPageProps) {
 
   const { data: translations } = await translationsQuery;
 
-  const hasVideo = Boolean(getYouTubeVideoId(song.youtube_url));
+  const hasVideo = Boolean(
+    getYouTubeVideoId(song.youtube_url) ||
+      translations?.some((t) => Boolean(getYouTubeVideoId(t.youtube_url)))
+  );
+  const headerBanner = getSongBannerUrl(song.banner_url, song.youtube_url);
   const displayTitle = song.title_en || song.title_jp;
 
   return (
@@ -108,11 +112,29 @@ export default async function SongDetailPage({ params }: SongDetailPageProps) {
         </div>
       ) : null}
 
-      {/* Song Header Card */}
-      <section className="mint-card overflow-hidden rounded-2xl">
-        <div className="bg-mint-stripe h-2 w-full" aria-hidden="true" />
-        <div className="space-y-4 p-6 sm:p-8">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#9adcc7] bg-[#effbf7] px-3 py-1 font-mono text-[11px] font-bold uppercase tracking-wider text-[#0d7a61]">
+      {/* Song Header Card with half-transparent fading banner */}
+      <section className="mint-card relative overflow-hidden rounded-2xl">
+        <div
+          className="bg-mint-stripe relative z-10 h-2 w-full"
+          aria-hidden="true"
+        />
+
+        {headerBanner ? (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+          >
+            <img
+              src={headerBanner}
+              alt=""
+              className="h-full w-full object-cover object-center opacity-25"
+            />
+            <div className="absolute inset-0 bg-gradient-to-r from-white/95 via-white/85 to-white/40" />
+          </div>
+        ) : null}
+
+        <div className="relative z-10 space-y-4 p-6 sm:p-8">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#9adcc7] bg-[#effbf7]/95 px-3 py-1 font-mono text-[11px] font-bold uppercase tracking-wider text-[#0d7a61]">
             <span>Liner Notes</span>
             <span>·</span>
             <span>{song.slug}</span>
@@ -129,7 +151,7 @@ export default async function SongDetailPage({ params }: SongDetailPageProps) {
               </p>
             ) : null}
             {song.title_romaji ? (
-              <p className="font-romaji text-sm font-medium text-[#4b635e] sm:text-base">
+              <p className="font-romaji text-sm font-medium text-[#35524c] sm:text-base">
                 {song.title_romaji}
               </p>
             ) : null}
@@ -137,19 +159,19 @@ export default async function SongDetailPage({ params }: SongDetailPageProps) {
 
           <div className="flex flex-wrap items-center gap-2.5 pt-2 text-xs font-bold">
             {song.producer ? (
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#9adcc7] bg-[#aaf2dc]/60 px-3 py-1.5 text-[#0f3d33]">
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#9adcc7] bg-[#aaf2dc]/80 px-3 py-1.5 text-[#0f3d33] backdrop-blur-xs">
                 <Disc3 className="h-3.5 w-3.5" />
                 <span>Producer: {song.producer}</span>
               </span>
             ) : null}
             {song.circle ? (
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#bfeede] bg-[#f5fdfb] px-3 py-1.5 text-[#35524c]">
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#bfeede] bg-white/90 px-3 py-1.5 text-[#35524c] backdrop-blur-xs">
                 <Tag className="h-3.5 w-3.5 text-[#0d7a61]" />
                 <span>Circle: {song.circle}</span>
               </span>
             ) : null}
             {song.release_year ? (
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#bfeede] bg-[#f5fdfb] px-3 py-1.5 font-mono text-[#35524c]">
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#bfeede] bg-white/90 px-3 py-1.5 font-mono text-[#35524c] backdrop-blur-xs">
                 <Calendar className="h-3.5 w-3.5 text-[#0d7a61]" />
                 <span>{song.release_year}</span>
               </span>

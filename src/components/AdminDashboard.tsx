@@ -19,7 +19,9 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { toSlug } from "@/lib/slugify";
+import { getSongBannerUrl } from "@/lib/youtube";
 import {
+  SONG_VERSION_PRESETS,
   parseLyricLines,
   type Json,
   type SongRow,
@@ -45,6 +47,7 @@ interface SongDraft {
   circle: string;
   release_year: string;
   youtube_url: string;
+  banner_url: string;
   status: string;
 }
 
@@ -60,6 +63,8 @@ interface EditableLyricLine {
 interface TranslationDraft {
   translator_name: string;
   version_label: string;
+  song_version: string;
+  youtube_url: string;
   status: string;
   lines: EditableLyricLine[];
 }
@@ -152,6 +157,7 @@ export function AdminDashboard({
       circle: found.circle ?? "",
       release_year: found.release_year ? String(found.release_year) : "",
       youtube_url: found.youtube_url ?? "",
+      banner_url: found.banner_url ?? "",
       status: found.status,
     };
   });
@@ -230,6 +236,7 @@ export function AdminDashboard({
       circle: song.circle ?? "",
       release_year: song.release_year ? String(song.release_year) : "",
       youtube_url: song.youtube_url ?? "",
+      banner_url: song.banner_url ?? "",
       status: song.status,
     });
   }
@@ -240,6 +247,8 @@ export function AdminDashboard({
     setTranslationDraft({
       translator_name: t.translator_name ?? "",
       version_label: t.version_label,
+      song_version: t.song_version || "Full",
+      youtube_url: t.youtube_url ?? "",
       status: t.status,
       lines: parsed.map((line) => ({
         id: crypto.randomUUID(),
@@ -383,6 +392,7 @@ export function AdminDashboard({
         circle: songDraft.circle.trim() || null,
         release_year: parsedYear,
         youtube_url: songDraft.youtube_url.trim() || null,
+        banner_url: songDraft.banner_url.trim() || null,
         status: songDraft.status,
       };
 
@@ -441,6 +451,8 @@ export function AdminDashboard({
       const updates = {
         translator_name: translationDraft.translator_name.trim() || null,
         version_label: translationDraft.version_label.trim() || "Standard",
+        song_version: translationDraft.song_version.trim() || "Full",
+        youtube_url: translationDraft.youtube_url.trim() || null,
         status: translationDraft.status,
         lines: formattedLines as unknown as NonNullable<Json>,
       };
@@ -565,7 +577,30 @@ export function AdminDashboard({
           </button>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+              Song Version
+            </label>
+            <input
+              type="text"
+              list="admin-song-version-presets"
+              value={translationDraft.song_version}
+              onChange={(e) =>
+                setTranslationDraft({
+                  ...translationDraft,
+                  song_version: e.target.value,
+                })
+              }
+              placeholder="Full / Game / Long"
+              className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm font-semibold"
+            />
+            <datalist id="admin-song-version-presets">
+              {SONG_VERSION_PRESETS.map((preset) => (
+                <option key={preset} value={preset} />
+              ))}
+            </datalist>
+          </div>
           <div>
             <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
               Version Label
@@ -616,6 +651,23 @@ export function AdminDashboard({
               <option value="pending">pending</option>
               <option value="rejected">rejected</option>
             </select>
+          </div>
+          <div className="sm:col-span-2 lg:col-span-4">
+            <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+              Version-Specific YouTube URL (optional — overrides song default)
+            </label>
+            <input
+              type="url"
+              value={translationDraft.youtube_url}
+              onChange={(e) =>
+                setTranslationDraft({
+                  ...translationDraft,
+                  youtube_url: e.target.value,
+                })
+              }
+              placeholder="https://youtu.be/..."
+              className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm"
+            />
           </div>
         </div>
 
@@ -1031,6 +1083,9 @@ export function AdminDashboard({
                       <div>
                         <div className="flex items-center gap-2">
                           <StatusBadge status={t.status} />
+                          <span className="rounded bg-[#eef0ff] px-2 py-0.5 font-mono text-[10px] font-bold text-[#373b78] ring-1 ring-[#c8cdfa]">
+                            {t.song_version || "Full"}
+                          </span>
                           <span className="text-xs font-bold text-[#0f3d33]">
                             {t.version_label}
                           </span>
@@ -1375,6 +1430,47 @@ export function AdminDashboard({
                             <option value="rejected">rejected</option>
                           </select>
                         </div>
+                        <div className="sm:col-span-2 lg:col-span-3">
+                          <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+                            Banner / Jacket Image URL (defaults to YouTube
+                            thumbnail if blank)
+                          </label>
+                          <input
+                            type="url"
+                            value={songDraft.banner_url}
+                            onChange={(e) =>
+                              setSongDraft({
+                                ...songDraft,
+                                banner_url: e.target.value,
+                              })
+                            }
+                            placeholder="https://... (custom cover, jacket, or thumbnail)"
+                            className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm"
+                          />
+                          {getSongBannerUrl(
+                            songDraft.banner_url,
+                            songDraft.youtube_url
+                          ) ? (
+                            <div className="relative mt-2 h-12 overflow-hidden rounded-lg border border-[#bfeede] bg-white">
+                              <img
+                                src={
+                                  getSongBannerUrl(
+                                    songDraft.banner_url,
+                                    songDraft.youtube_url
+                                  ) ?? ""
+                                }
+                                alt="Song banner preview"
+                                className="h-full w-full object-cover opacity-40"
+                              />
+                              <div className="absolute inset-0 bg-gradient-to-r from-white/95 via-white/80 to-white/30" />
+                              <span className="relative z-10 flex h-full items-center px-3 text-[11px] font-bold text-[#0f3d33]">
+                                {songDraft.banner_url.trim()
+                                  ? "Custom Banner Preview"
+                                  : "YouTube Thumbnail Fallback Preview"}
+                              </span>
+                            </div>
+                          ) : null}
+                        </div>
                       </div>
 
                       <div className="flex justify-end gap-2">
@@ -1426,6 +1522,9 @@ export function AdminDashboard({
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-2 text-xs">
                                 <StatusBadge status={t.status} />
+                                <span className="rounded bg-[#eef0ff] px-2 py-0.5 font-mono text-[10px] font-bold text-[#373b78] ring-1 ring-[#c8cdfa]">
+                                  {t.song_version || "Full"}
+                                </span>
                                 <span className="font-bold text-[#1e292b]">
                                   {t.version_label}
                                 </span>
