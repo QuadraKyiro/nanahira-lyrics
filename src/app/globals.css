@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-zen-maru), var(--font-m-plus-rounded), system-ui, -apple-system, sans-serif;
+  --font-jp: var(--font-m-plus-rounded), var(--font-zen-maru), "Hiragino Maru Gothic ProN", "Yu Gothic", sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  background-color: #f5fdfb;
+  color: #1e292b;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.bg-mint-grid {
+  background-color: #f5fdfb;
+  background-image: radial-gradient(#9ae8cf 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.bg-mint-stripe {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #aaf2dc,
+    #aaf2dc 10px,
+    #daf9ef 10px,
+    #daf9ef 20px
+  );
+}
+
+.mint-card {
+  border: 1.5px solid #9adcc7;
+  background-color: #ffffff;
+  box-shadow: 4px 4px 0px #aaf2dc;
+}
+
+.font-jp {
+  font-family: var(--font-jp);
+  font-feature-settings: "palt" 1;
+  line-height: 1.85;
+}
+
+.font-romaji {
+  letter-spacing: 0.01em;
+  line-height: 1.65;
+}
+
+.font-en {
+  line-height: 1.65;
+}
