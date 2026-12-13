@@ -16,6 +16,7 @@ import {
 import { CopyHandleButton } from "@/components/CopyHandleButton";
 import { createClient } from "@/lib/supabase/server";
 import { getSafeExternalUrl } from "@/lib/youtube";
+import { parseTranslationCredits } from "@/types/database";
 
 export const dynamic = "force-dynamic";
 
@@ -66,7 +67,7 @@ export default async function CreditsPage() {
     supabase
       .from("translations")
       .select(
-        "song_id, translator_name, translator_url, version_label, song_version"
+        "song_id, translator_name, translator_url, version_label, song_version, credits"
       )
       .eq("status", "approved"),
     supabase
@@ -81,27 +82,31 @@ export default async function CreditsPage() {
 
   const contributorsMap = new Map<string, ContributorEntry>();
 
-  for (const row of translationsResult.data ?? []) {
-    const name = row.translator_name?.trim();
-    if (!name || name === "Sample Archive") {
-      continue;
+  const registerContributor = (
+    name: string,
+    rawUrl: string | null | undefined,
+    tag: string,
+    parentSong: { id: string; slug: string; title_jp: string } | undefined
+  ) => {
+    const trimmedName = name.trim();
+    if (!trimmedName || trimmedName === "Sample Archive") {
+      return;
     }
 
-    const existing = contributorsMap.get(name) ?? {
-      name,
+    const existing = contributorsMap.get(trimmedName) ?? {
+      name: trimmedName,
       url: null,
       versions: new Set<string>(),
       songs: new Map<string, { slug: string; title_jp: string }>(),
     };
 
-    const safeUrl = getSafeExternalUrl(row.translator_url);
+    const safeUrl = getSafeExternalUrl(rawUrl);
     if (safeUrl && !existing.url) {
       existing.url = safeUrl;
     }
 
-    existing.versions.add(row.song_version || "Full");
+    existing.versions.add(tag);
 
-    const parentSong = songById.get(row.song_id);
     if (parentSong) {
       existing.songs.set(parentSong.id, {
         slug: parentSong.slug,
@@ -109,7 +114,32 @@ export default async function CreditsPage() {
       });
     }
 
-    contributorsMap.set(name, existing);
+    contributorsMap.set(trimmedName, existing);
+  };
+
+  for (const row of translationsResult.data ?? []) {
+    const parentSong = songById.get(row.song_id);
+    const structuredCredits = parseTranslationCredits(row.credits);
+
+    if (structuredCredits.length > 0) {
+      for (const credit of structuredCredits) {
+        // Maintainer quadrakyiro already has a dedicated spotlight card above.
+        if (credit.name.trim().toLowerCase() === "quadrakyiro") {
+          continue;
+        }
+        registerContributor(credit.name, credit.url, credit.role, parentSong);
+      }
+      continue;
+    }
+
+    if (row.translator_name) {
+      registerContributor(
+        row.translator_name,
+        row.translator_url,
+        row.song_version || "Full",
+        parentSong
+      );
+    }
   }
 
   const contributors = Array.from(contributorsMap.values()).sort((a, b) =>

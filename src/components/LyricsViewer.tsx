@@ -29,6 +29,7 @@ import { createClient } from "@/lib/supabase/client";
 import {
   parseFootnotes,
   parseLyricLines,
+  parseTranslationCredits,
   type Json,
   type TranslationRow,
 } from "@/types/database";
@@ -826,6 +827,9 @@ export function LyricsViewer({
 
         {/* Prominent Translation Credits & Source Banner */}
         {activeTranslation ? (() => {
+          const structuredCredits = parseTranslationCredits(
+            activeTranslation.credits
+          );
           const safeTranslatorUrl = getSafeExternalUrl(
             activeTranslation.translator_url
           );
@@ -834,6 +838,17 @@ export function LyricsViewer({
           );
           const translatorLabel =
             activeTranslation.translator_name?.trim() || "Community Contributor";
+
+          const creditSourceLinks = structuredCredits
+            .map((credit) => {
+              const safeUrl = getSafeExternalUrl(credit.source_url);
+              return safeUrl
+                ? { label: `${credit.role} Source`, url: safeUrl }
+                : null;
+            })
+            .filter(
+              (entry): entry is { label: string; url: string } => entry !== null
+            );
 
           return (
             <div
@@ -847,7 +862,39 @@ export function LyricsViewer({
                 <span className="font-bold uppercase tracking-wider text-[#0d7a61]">
                   Translation Credits:
                 </span>
-                {safeTranslatorUrl ? (
+                {structuredCredits.length > 0 ? (
+                  structuredCredits.map((credit) => {
+                    const safeCreditUrl = getSafeExternalUrl(credit.url);
+                    const chipContent = (
+                      <>
+                        <span className="text-[11px] font-bold uppercase tracking-wide text-[#0d7a61]">
+                          {credit.role}:
+                        </span>
+                        <span>{credit.name}</span>
+                      </>
+                    );
+
+                    return safeCreditUrl ? (
+                      <a
+                        key={`${credit.role}-${credit.name}`}
+                        href={safeCreditUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#1e292b]/20 bg-white px-2.5 py-1 text-sm font-extrabold text-[#0f3d33] shadow-[2px_2px_0px_#aaf2dc] hover:bg-[#aaf2dc]"
+                      >
+                        {chipContent}
+                        <ExternalLink className="h-3.5 w-3.5 text-[#0d7a61]" />
+                      </a>
+                    ) : (
+                      <span
+                        key={`${credit.role}-${credit.name}`}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#bfeede] bg-white px-2.5 py-1 text-sm font-extrabold text-[#1e292b]"
+                      >
+                        {chipContent}
+                      </span>
+                    );
+                  })
+                ) : safeTranslatorUrl ? (
                   <a
                     href={safeTranslatorUrl}
                     target="_blank"
@@ -869,7 +916,21 @@ export function LyricsViewer({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                {safeSourceUrl ? (
+                {creditSourceLinks.length > 0 ? (
+                  creditSourceLinks.map((item) => (
+                    <a
+                      key={`${item.label}-${item.url}`}
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#9adcc7] bg-white px-2.5 py-1 font-bold text-[#0f3d33] hover:bg-[#aaf2dc]"
+                    >
+                      <BookOpen className="h-3.5 w-3.5 text-[#0d7a61]" />
+                      <span>{item.label}</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  ))
+                ) : safeSourceUrl ? (
                   <a
                     href={safeSourceUrl}
                     target="_blank"

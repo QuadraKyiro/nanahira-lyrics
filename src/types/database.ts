@@ -144,6 +144,7 @@ export type Database = {
       translations: {
         Row: {
           created_at: string;
+          credits: Json | null;
           id: string;
           lines: NonNullable<Json>;
           song_id: string;
@@ -157,6 +158,7 @@ export type Database = {
         };
         Insert: {
           created_at?: string;
+          credits?: Json | null;
           id?: string;
           lines?: NonNullable<Json>;
           song_id: string;
@@ -170,6 +172,7 @@ export type Database = {
         };
         Update: {
           created_at?: string;
+          credits?: Json | null;
           id?: string;
           lines?: NonNullable<Json>;
           song_id?: string;
@@ -247,6 +250,49 @@ export function parseFootnotes(note: string | undefined): string[] {
     .split(/\r?\n/)
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
+}
+
+export interface TranslationCredit {
+  role: string;
+  name: string;
+  url?: string;
+  source_url?: string;
+}
+
+/**
+ * Safely parses a `translations.credits` JSONB value into structured role credits.
+ */
+export function parseTranslationCredits(
+  raw: Json | null | undefined
+): TranslationCredit[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+
+  return raw
+    .map((item): TranslationCredit | null => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        return null;
+      }
+      const record = item as Record<string, Json | undefined>;
+      const role = typeof record.role === "string" ? record.role.trim() : "";
+      const name = typeof record.name === "string" ? record.name.trim() : "";
+      if (!role || !name) {
+        return null;
+      }
+      const url =
+        typeof record.url === "string" && record.url.trim().length > 0
+          ? record.url.trim()
+          : undefined;
+      const source_url =
+        typeof record.source_url === "string" &&
+        record.source_url.trim().length > 0
+          ? record.source_url.trim()
+          : undefined;
+
+      return { role, name, url, source_url };
+    })
+    .filter((entry): entry is TranslationCredit => entry !== null);
 }
 
 /**
