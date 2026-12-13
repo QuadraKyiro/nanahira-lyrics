@@ -1,14 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
   Disc3,
   ExternalLink,
   FileText,
   Filter,
   Layers,
+  Library,
   PlayCircle,
   PlusCircle,
   Search,
@@ -16,7 +19,7 @@ import {
   Video,
   X,
 } from "lucide-react";
-import type { SongRow } from "@/types/database";
+import type { AlbumRow, SongRow } from "@/types/database";
 import {
   getSongBannerUrl,
   getYouTubeThumbnailUrl,
@@ -25,17 +28,72 @@ import {
 
 interface SongDirectoryProps {
   songs: SongRow[];
+  albums: AlbumRow[];
   translationCounts: Record<string, number>;
   songVersions: Record<string, string[]>;
 }
 
 export function SongDirectory({
   songs,
+  albums,
   translationCounts,
   songVersions,
 }: SongDirectoryProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedProducer, setSelectedProducer] = useState("ALL");
+  const [selectedAlbumId, setSelectedAlbumId] = useState("ALL");
+  const [albumSearchQuery, setAlbumSearchQuery] = useState("");
+  const [showAllAlbums, setShowAllAlbums] = useState(false);
+
+  const directorySectionRef = useRef<HTMLElement>(null);
+
+  const albumById = useMemo(() => {
+    const map = new Map<string, AlbumRow>();
+    for (const album of albums) {
+      map.set(album.id, album);
+    }
+    return map;
+  }, [albums]);
+
+  const songCountByAlbum = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const song of songs) {
+      if (song.album_id) {
+        counts[song.album_id] = (counts[song.album_id] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [songs]);
+
+  const sortedAlbumsForDropdown = useMemo(() => {
+    return [...albums].sort((a, b) => {
+      const aCount = songCountByAlbum[a.id] ?? 0;
+      const bCount = songCountByAlbum[b.id] ?? 0;
+      if ((aCount > 0) !== (bCount > 0)) {
+        return aCount > 0 ? -1 : 1;
+      }
+      return (b.release_year ?? 0) - (a.release_year ?? 0);
+    });
+  }, [albums, songCountByAlbum]);
+
+  const filteredAlbums = useMemo(() => {
+    const q = albumSearchQuery.trim().toLowerCase();
+    if (!q) {
+      return albums;
+    }
+    return albums.filter((album) =>
+      [album.title, album.label ?? "", album.artist ?? "", String(album.release_year ?? "")].some(
+        (field) => field.toLowerCase().includes(q)
+      )
+    );
+  }, [albums, albumSearchQuery]);
+
+  const displayedAlbums = useMemo(() => {
+    if (showAllAlbums || albumSearchQuery.trim().length > 0) {
+      return filteredAlbums;
+    }
+    return filteredAlbums.slice(0, 12);
+  }, [filteredAlbums, showAllAlbums, albumSearchQuery]);
 
   const producers = useMemo(() => {
     const unique = new Set<string>();
@@ -77,29 +135,51 @@ export function SongDirectory({
         }
       }
 
+      if (selectedAlbumId !== "ALL") {
+        if (song.album_id !== selectedAlbumId) {
+          return false;
+        }
+      }
+
       if (!query) {
         return true;
       }
 
+      const linkedAlbum = song.album_id ? albumById.get(song.album_id) : null;
       const haystacks = [
         song.title_jp,
         song.title_romaji ?? "",
         song.title_en ?? "",
         song.producer ?? "",
         song.circle ?? "",
+        linkedAlbum?.title ?? "",
       ];
 
       return haystacks.some((field) => field.toLowerCase().includes(query));
     });
-  }, [songs, searchQuery, selectedProducer]);
+  }, [songs, searchQuery, selectedProducer, selectedAlbumId, albumById]);
 
   const hasActiveFilters =
-    searchQuery.trim().length > 0 || selectedProducer !== "ALL";
+    searchQuery.trim().length > 0 ||
+    selectedProducer !== "ALL" ||
+    selectedAlbumId !== "ALL";
 
   function clearFilters() {
     setSearchQuery("");
     setSelectedProducer("ALL");
+    setSelectedAlbumId("ALL");
   }
+
+  function handleSelectAlbumFromDiscography(albumId: string) {
+    setSelectedAlbumId((prev) => (prev === albumId ? "ALL" : albumId));
+    directorySectionRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  }
+
+  const activeAlbum =
+    selectedAlbumId !== "ALL" ? albumById.get(selectedAlbumId) ?? null : null;
 
   return (
     <div className="space-y-8">
@@ -120,12 +200,12 @@ export function SongDirectory({
             </h1>
             <p className="text-sm leading-relaxed text-[#35524c] sm:text-base">
               Side-by-side Japanese, Romaji, and English lyrics with translator
-              footnotes and linked YouTube video sync.
+              footnotes, album sorting, and linked YouTube video sync.
             </p>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-3">
-            <div className="rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-center">
+          <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+            <div className="rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-center">
               <div className="font-mono text-lg font-bold text-[#0f3d33]">
                 {songs.length}
               </div>
@@ -133,15 +213,15 @@ export function SongDirectory({
                 {songs.length === 1 ? "Track" : "Tracks"}
               </div>
             </div>
-            <div className="rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-center">
+            <div className="rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-center">
               <div className="font-mono text-lg font-bold text-[#0f3d33]">
-                {producers.length}
+                {albums.length}
               </div>
               <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#4b635e]">
-                {producers.length === 1 ? "Producer" : "Producers"}
+                {albums.length === 1 ? "Album" : "Albums"}
               </div>
             </div>
-            <div className="rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-center">
+            <div className="rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3 py-2 text-center">
               <div className="font-mono text-lg font-bold text-[#0f3d33]">
                 {linkedVideos.length}
               </div>
@@ -162,17 +242,18 @@ export function SongDirectory({
 
       {/* Search & Filter Bar */}
       <section
+        ref={directorySectionRef}
         aria-label="Search and filter songs"
         className="mint-card space-y-4 rounded-2xl p-4 sm:p-5"
       >
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="relative flex-1">
+        <div className="grid gap-3 md:grid-cols-[1fr_13rem_15rem]">
+          <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#4b635e]" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search Japanese (日本語), Romaji, English title, or circle..."
+              placeholder="Search Japanese (日本語), Romaji, English, or album..."
               aria-label="Search songs by Japanese, Romaji, or English title"
               className="w-full rounded-xl border border-[#9adcc7] bg-[#f5fdfb] py-2.5 pr-9 pl-10 text-sm text-[#1e292b] placeholder:text-[#6b8680] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
             />
@@ -188,27 +269,47 @@ export function SongDirectory({
             ) : null}
           </div>
 
-          <div className="flex items-center gap-2 sm:w-64">
-            <div className="relative flex-1">
-              <Filter className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#4b635e]" />
-              <select
-                value={selectedProducer}
-                onChange={(e) => setSelectedProducer(e.target.value)}
-                aria-label="Filter by producer"
-                className="w-full appearance-none rounded-xl border border-[#9adcc7] bg-[#f5fdfb] py-2.5 pr-8 pl-9 text-sm font-semibold text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
-              >
-                <option value="ALL">All Producers ({producers.length})</option>
-                {producers.map((producer) => (
-                  <option key={producer} value={producer}>
-                    {producer}
+          <div className="relative">
+            <Filter className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#4b635e]" />
+            <select
+              value={selectedProducer}
+              onChange={(e) => setSelectedProducer(e.target.value)}
+              aria-label="Filter by producer"
+              className="w-full appearance-none rounded-xl border border-[#9adcc7] bg-[#f5fdfb] py-2.5 pr-8 pl-9 text-sm font-semibold text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
+            >
+              <option value="ALL">All Producers ({producers.length})</option>
+              {producers.map((producer) => (
+                <option key={producer} value={producer}>
+                  {producer}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="relative">
+            <Library className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#4b635e]" />
+            <select
+              value={selectedAlbumId}
+              onChange={(e) => setSelectedAlbumId(e.target.value)}
+              aria-label="Filter by album"
+              className="w-full appearance-none rounded-xl border border-[#9adcc7] bg-[#f5fdfb] py-2.5 pr-8 pl-9 text-sm font-semibold text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
+            >
+              <option value="ALL">All Albums ({albums.length})</option>
+              {sortedAlbumsForDropdown.map((album) => {
+                const sc = songCountByAlbum[album.id] ?? 0;
+                return (
+                  <option key={album.id} value={album.id}>
+                    {album.title}
+                    {album.release_year ? ` (${album.release_year})` : ""}
+                    {sc > 0 ? ` [${sc}]` : ""}
                   </option>
-                ))}
-              </select>
-            </div>
+                );
+              })}
+            </select>
           </div>
         </div>
 
-        {/* Producer Quick Pills + Result Count */}
+        {/* Producer Quick Pills + Active Album Badge + Result Count */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -240,6 +341,18 @@ export function SongDirectory({
                 {producer}
               </button>
             ))}
+
+            {activeAlbum ? (
+              <button
+                type="button"
+                onClick={() => setSelectedAlbumId("ALL")}
+                className="inline-flex items-center gap-1 rounded-full border border-[#1e292b] bg-[#0f3d33] px-3 py-1 text-xs font-bold text-[#aaf2dc]"
+              >
+                <Library className="h-3 w-3" />
+                <span>Album: {activeAlbum.title}</span>
+                <X className="h-3 w-3" />
+              </button>
+            ) : null}
           </div>
 
           <div className="flex items-center gap-3 text-xs text-[#4b635e]">
@@ -270,11 +383,15 @@ export function SongDirectory({
           {filteredSongs.map((song, idx) => {
             const count = translationCounts[song.id] ?? 0;
             const versions = songVersions[song.id] ?? [];
+            const linkedAlbum = song.album_id
+              ? albumById.get(song.album_id)
+              : null;
             const displayMainTitle = song.title_en || song.title_jp;
             const hasVideo = Boolean(getYouTubeVideoId(song.youtube_url));
             const bannerSrc = getSongBannerUrl(
               song.banner_url,
-              song.youtube_url
+              song.youtube_url,
+              linkedAlbum?.cover_url
             );
 
             return (
@@ -283,7 +400,7 @@ export function SongDirectory({
                 href={`/songs/${song.slug}`}
                 className="mint-card group relative flex flex-col justify-between overflow-hidden rounded-2xl p-5 transition-all hover:-translate-y-0.5 hover:border-[#0d7a61] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0d7a61]"
               >
-                {/* Half-transparent fading banner backdrop (custom banner or YouTube thumbnail fallback) */}
+                {/* Half-transparent fading banner backdrop (custom banner -> album cover -> YouTube thumbnail) */}
                 {bannerSrc ? (
                   <div
                     aria-hidden="true"
@@ -344,6 +461,12 @@ export function SongDirectory({
                         {song.producer}
                       </span>
                     ) : null}
+                    {linkedAlbum ? (
+                      <span className="inline-flex max-w-[200px] items-center gap-1 truncate rounded-lg bg-white/90 px-2.5 py-1 font-semibold text-[#0f3d33] ring-1 ring-[#9adcc7] backdrop-blur-xs">
+                        <Library className="h-3 w-3 shrink-0 text-[#0d7a61]" />
+                        <span className="truncate">{linkedAlbum.title}</span>
+                      </span>
+                    ) : null}
                     {song.circle ? (
                       <span className="rounded-lg bg-white/90 px-2.5 py-1 font-semibold text-[#35524c] ring-1 ring-[#bfeede] backdrop-blur-xs">
                         {song.circle}
@@ -383,7 +506,7 @@ export function SongDirectory({
           <p className="mt-1 text-sm text-[#4b635e]">
             {songs.length === 0
               ? "There are no approved songs in the archive yet."
-              : "Try adjusting your search query or clearing the producer filter."}
+              : "Try adjusting your search query or clearing your producer/album filter."}
           </p>
           <div className="mt-5 flex justify-center gap-3">
             {hasActiveFilters ? (
@@ -404,6 +527,147 @@ export function SongDirectory({
           </div>
         </section>
       )}
+
+      {/* Albums Discography Section (Discogs Releases) */}
+      {albums.length > 0 ? (
+        <section
+          aria-label="Albums Discography"
+          className="mint-card overflow-hidden rounded-2xl"
+        >
+          <div className="flex flex-col justify-between gap-3 border-b border-[#dff9f0] bg-[#effbf7] px-5 py-4 sm:flex-row sm:items-center sm:px-6">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#1e292b]/20 bg-[#aaf2dc] text-[#0f3d33]">
+                <Library className="h-4 w-4" />
+              </span>
+              <div>
+                <h2 className="text-base font-extrabold text-[#1e292b]">
+                  <span className="font-jp">収録アルバム</span> · Nanahira
+                  Discography
+                </h2>
+                <p className="text-xs text-[#4b635e]">
+                  Click any album cover to filter tracks in the directory above.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#4b635e]" />
+                <input
+                  type="search"
+                  value={albumSearchQuery}
+                  onChange={(e) => setAlbumSearchQuery(e.target.value)}
+                  placeholder="Filter albums..."
+                  aria-label="Filter albums in discography"
+                  className="w-44 rounded-lg border border-[#9adcc7] bg-white py-1.5 pr-2.5 pl-8 text-xs text-[#1e292b] focus:border-[#0d7a61] focus:outline-none sm:w-52"
+                />
+              </div>
+              <span className="rounded-full bg-[#aaf2dc] px-2.5 py-1 font-mono text-xs font-bold text-[#0f3d33]">
+                {albums.length}
+              </span>
+            </div>
+          </div>
+
+          <div className="p-5 sm:p-6">
+            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4">
+              {displayedAlbums.map((album) => {
+                const linkedCount = songCountByAlbum[album.id] ?? 0;
+                const isSelected = selectedAlbumId === album.id;
+
+                return (
+                  <div
+                    key={album.id}
+                    className={`group flex flex-col justify-between overflow-hidden rounded-xl border transition-all ${
+                      isSelected
+                        ? "border-2 border-[#1e292b] bg-[#effbf7] shadow-[3px_3px_0px_#aaf2dc]"
+                        : "border-[#bfeede] bg-[#f5fdfb] hover:border-[#0d7a61]"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleSelectAlbumFromDiscography(album.id)}
+                      className="flex flex-1 flex-col text-left focus:outline-none"
+                    >
+                      <div className="relative aspect-square w-full overflow-hidden bg-[#dff9f0]">
+                        {album.cover_url ? (
+                          <img
+                            src={album.cover_url}
+                            alt={`${album.title} album cover`}
+                            loading="lazy"
+                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-[#0d7a61]">
+                            <Disc3 className="h-10 w-10 opacity-40" />
+                          </div>
+                        )}
+                        {album.release_year ? (
+                          <span className="absolute top-2 left-2 rounded-md bg-[#1e292b]/85 px-2 py-0.5 font-mono text-[10px] font-bold text-[#aaf2dc]">
+                            {album.release_year}
+                          </span>
+                        ) : null}
+                        {linkedCount > 0 ? (
+                          <span className="absolute right-2 bottom-2 rounded-full border border-[#1e292b] bg-[#aaf2dc] px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#0f3d33]">
+                            {linkedCount} {linkedCount === 1 ? "song" : "songs"}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className="space-y-0.5 p-2.5">
+                        <p className="font-jp line-clamp-2 text-xs font-extrabold text-[#1e292b] group-hover:text-[#0d7a61]">
+                          {album.title}
+                        </p>
+                        {album.label ? (
+                          <p className="truncate text-[11px] text-[#4b635e]">
+                            {album.label}
+                          </p>
+                        ) : null}
+                      </div>
+                    </button>
+
+                    {album.discogs_url ? (
+                      <div className="border-t border-[#e3f8f1] px-2.5 py-1.5">
+                        <a
+                          href={album.discogs_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[10px] font-bold text-[#0d7a61] hover:underline"
+                        >
+                          <span>Discogs</span>
+                          <ExternalLink className="h-2.5 w-2.5" />
+                        </a>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+
+            {filteredAlbums.length > 12 &&
+            albumSearchQuery.trim().length === 0 ? (
+              <div className="mt-5 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setShowAllAlbums((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#9adcc7] bg-white px-4 py-2 text-xs font-bold text-[#0f3d33] hover:bg-[#aaf2dc]"
+                >
+                  {showAllAlbums ? (
+                    <>
+                      <ChevronUp className="h-4 w-4" />
+                      <span>Show fewer albums</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="h-4 w-4" />
+                      <span>Show all {filteredAlbums.length} albums</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
 
       {/* Linked YouTube Videos Section */}
       {linkedVideos.length > 0 ? (

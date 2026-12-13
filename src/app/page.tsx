@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 export default async function HomePage() {
   const supabase = await createClient();
 
-  const [songsResult, translationsResult] = await Promise.all([
+  const [songsResult, translationsResult, albumsResult] = await Promise.all([
     supabase
       .from("songs")
       .select("*")
@@ -17,6 +17,11 @@ export default async function HomePage() {
       .from("translations")
       .select("song_id, song_version")
       .eq("status", "approved"),
+    supabase
+      .from("albums")
+      .select("*")
+      .order("release_year", { ascending: false, nullsFirst: false })
+      .order("title", { ascending: true }),
   ]);
 
   if (songsResult.error) {
@@ -48,6 +53,7 @@ export default async function HomePage() {
   return (
     <SongDirectory
       songs={songsResult.data ?? []}
+      albums={albumsResult.data ?? []}
       translationCounts={translationCounts}
       songVersions={songVersions}
     />

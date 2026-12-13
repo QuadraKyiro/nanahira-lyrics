@@ -23,7 +23,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
     return <AdminGate signedInEmail={email} />;
   }
 
-  const [songsResult, translationsResult] = await Promise.all([
+  const [songsResult, translationsResult, albumsResult] = await Promise.all([
     supabase
       .from("songs")
       .select("*")
@@ -32,6 +32,11 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
       .from("translations")
       .select("*")
       .order("created_at", { ascending: false }),
+    supabase
+      .from("albums")
+      .select("*")
+      .order("release_year", { ascending: false, nullsFirst: false })
+      .order("title", { ascending: true }),
   ]);
 
   if (songsResult.error || translationsResult.error) {
@@ -49,6 +54,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
     <AdminDashboard
       initialSongs={songsResult.data ?? []}
       initialTranslations={translationsResult.data ?? []}
+      initialAlbums={albumsResult.data ?? []}
       initialSongId={initialSongId}
       adminEmail={email}
     />

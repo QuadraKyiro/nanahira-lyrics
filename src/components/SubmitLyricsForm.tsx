@@ -22,6 +22,7 @@ import { toSlug } from "@/lib/slugify";
 import { getSongBannerUrl } from "@/lib/youtube";
 import {
   SONG_VERSION_PRESETS,
+  type AlbumRow,
   type Json,
   type SongRow,
 } from "@/types/database";
@@ -31,8 +32,14 @@ type SongSummary = Pick<
   "id" | "slug" | "title_jp" | "title_romaji" | "title_en" | "producer"
 >;
 
+type AlbumSummary = Pick<
+  AlbumRow,
+  "id" | "title" | "release_year" | "label" | "cover_url"
+>;
+
 interface SubmitLyricsFormProps {
   existingSongs: SongSummary[];
+  albums: AlbumSummary[];
   initialSongSlug?: string;
 }
 
@@ -69,6 +76,7 @@ function splitLines(text: string, skipBlank: boolean): string[] {
 
 export function SubmitLyricsForm({
   existingSongs,
+  albums,
   initialSongSlug,
 }: SubmitLyricsFormProps) {
   const matchedInitialSong = useMemo(
@@ -110,6 +118,7 @@ export function SubmitLyricsForm({
   const [releaseYear, setReleaseYear] = useState("");
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const [bannerUrl, setBannerUrl] = useState("");
+  const [albumId, setAlbumId] = useState("");
 
   // Translation metadata
   const [translatorName, setTranslatorName] = useState("");
@@ -321,6 +330,7 @@ export function SubmitLyricsForm({
     setReleaseYear("");
     setYoutubeUrl("");
     setBannerUrl("");
+    setAlbumId("");
     setTranslatorName("");
     setVersionLabel("Standard");
     setSongVersion("Full");
@@ -397,6 +407,7 @@ export function SubmitLyricsForm({
           release_year: parsedYear,
           youtube_url: youtubeUrl.trim() || null,
           banner_url: bannerUrl.trim() || null,
+          album_id: albumId || null,
           status: "pending",
         });
 
@@ -788,13 +799,36 @@ export function SubmitLyricsForm({
                 />
               </div>
 
+              <div>
+                <label
+                  htmlFor="album-select"
+                  className="mb-1.5 block text-xs font-bold text-[#0f3d33]"
+                >
+                  Album (optional)
+                </label>
+                <select
+                  id="album-select"
+                  value={albumId}
+                  onChange={(e) => setAlbumId(e.target.value)}
+                  className="w-full rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-sm font-semibold text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
+                >
+                  <option value="">No Album / Standalone</option>
+                  {albums.map((album) => (
+                    <option key={album.id} value={album.id}>
+                      {album.title}
+                      {album.release_year ? ` (${album.release_year})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div className="sm:col-span-2">
                 <label
                   htmlFor="banner-url"
                   className="mb-1.5 block text-xs font-bold text-[#0f3d33]"
                 >
-                  Banner / Jacket Image URL (optional — defaults to YouTube
-                  thumbnail if blank)
+                  Banner / Jacket Image URL (optional — defaults to Album cover
+                  or YouTube thumbnail if blank)
                 </label>
                 <input
                   id="banner-url"
@@ -804,19 +838,37 @@ export function SubmitLyricsForm({
                   placeholder="https://... (rhythm game jacket, album cover, or custom thumbnail)"
                   className="w-full rounded-xl border border-[#9adcc7] bg-[#f5fdfb] px-3.5 py-2 text-sm text-[#1e292b] focus:border-[#0d7a61] focus:bg-white focus:ring-2 focus:ring-[#aaf2dc] focus:outline-none"
                 />
-                {getSongBannerUrl(bannerUrl, youtubeUrl) ? (
-                  <div className="relative mt-2.5 h-16 overflow-hidden rounded-xl border border-[#bfeede] bg-white">
-                    <img
-                      src={getSongBannerUrl(bannerUrl, youtubeUrl) ?? ""}
-                      alt="Banner preview"
-                      className="h-full w-full object-cover opacity-40"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-r from-white/95 via-white/80 to-white/30" />
-                    <span className="relative z-10 flex h-full items-center px-3 text-xs font-bold text-[#0f3d33]">
-                      Banner Preview ({bannerUrl.trim() ? "Custom Image" : "YouTube Thumbnail Fallback"})
-                    </span>
-                  </div>
-                ) : null}
+                {(() => {
+                  const selectedAlbum = albumId
+                    ? albums.find((a) => a.id === albumId)
+                    : null;
+                  const previewUrl = getSongBannerUrl(
+                    bannerUrl,
+                    youtubeUrl,
+                    selectedAlbum?.cover_url
+                  );
+                  if (!previewUrl) {
+                    return null;
+                  }
+                  const label = bannerUrl.trim()
+                    ? "Custom Image"
+                    : selectedAlbum?.cover_url
+                      ? "Linked Album Cover Fallback"
+                      : "YouTube Thumbnail Fallback";
+                  return (
+                    <div className="relative mt-2.5 h-16 overflow-hidden rounded-xl border border-[#bfeede] bg-white">
+                      <img
+                        src={previewUrl}
+                        alt="Banner preview"
+                        className="h-full w-full object-cover opacity-40"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-r from-white/95 via-white/80 to-white/30" />
+                      <span className="relative z-10 flex h-full items-center px-3 text-xs font-bold text-[#0f3d33]">
+                        Banner Preview ({label})
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           ) : (

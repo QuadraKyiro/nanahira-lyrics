@@ -75,29 +75,44 @@ export function getYouTubeThumbnailUrl(
   return videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null;
 }
 
+function resolveSafeImageUrl(url: string | null | undefined): string | null {
+  if (!url) {
+    return null;
+  }
+  const trimmed = url.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 /**
- * Resolves the song banner URL: uses a valid custom http(s) bannerUrl if provided,
- * otherwise defaults to the linked YouTube video's thumbnail.
+ * Resolves the song banner URL in priority order:
+ * 1. Custom bannerUrl
+ * 2. Linked album cover_url
+ * 3. Linked YouTube video thumbnail
  */
 export function getSongBannerUrl(
   bannerUrl: string | null | undefined,
-  youtubeUrl: string | null | undefined
+  youtubeUrl: string | null | undefined,
+  albumCoverUrl?: string | null
 ): string | null {
-  if (bannerUrl) {
-    const trimmed = bannerUrl.trim();
-    if (trimmed) {
-      try {
-        const parsed = new URL(trimmed);
-        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-          return parsed.toString();
-        }
-      } catch {
-        // Invalid custom banner URL -> fall back to YouTube thumbnail
-      }
-    }
-  }
-
-  return getYouTubeThumbnailUrl(youtubeUrl);
+  return (
+    resolveSafeImageUrl(bannerUrl) ??
+    resolveSafeImageUrl(albumCoverUrl) ??
+    getYouTubeThumbnailUrl(youtubeUrl)
+  );
 }
 
 /**

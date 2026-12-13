@@ -23,6 +23,7 @@ import { getSongBannerUrl } from "@/lib/youtube";
 import {
   SONG_VERSION_PRESETS,
   parseLyricLines,
+  type AlbumRow,
   type Json,
   type SongRow,
   type TranslationRow,
@@ -31,6 +32,7 @@ import {
 interface AdminDashboardProps {
   initialSongs: SongRow[];
   initialTranslations: TranslationRow[];
+  initialAlbums: AlbumRow[];
   initialSongId?: string;
   adminEmail: string;
 }
@@ -48,6 +50,7 @@ interface SongDraft {
   release_year: string;
   youtube_url: string;
   banner_url: string;
+  album_id: string;
   status: string;
 }
 
@@ -94,6 +97,7 @@ function StatusBadge({ status }: { status: string }) {
 export function AdminDashboard({
   initialSongs,
   initialTranslations,
+  initialAlbums,
   initialSongId,
   adminEmail,
 }: AdminDashboardProps) {
@@ -158,6 +162,7 @@ export function AdminDashboard({
       release_year: found.release_year ? String(found.release_year) : "",
       youtube_url: found.youtube_url ?? "",
       banner_url: found.banner_url ?? "",
+      album_id: found.album_id ?? "",
       status: found.status,
     };
   });
@@ -178,6 +183,14 @@ export function AdminDashboard({
     }
     return map;
   }, [translations]);
+
+  const albumById = useMemo(() => {
+    const map = new Map<string, AlbumRow>();
+    for (const a of initialAlbums) {
+      map.set(a.id, a);
+    }
+    return map;
+  }, [initialAlbums]);
 
   const songById = useMemo(() => {
     const map = new Map<string, SongRow>();
@@ -237,6 +250,7 @@ export function AdminDashboard({
       release_year: song.release_year ? String(song.release_year) : "",
       youtube_url: song.youtube_url ?? "",
       banner_url: song.banner_url ?? "",
+      album_id: song.album_id ?? "",
       status: song.status,
     });
   }
@@ -393,6 +407,7 @@ export function AdminDashboard({
         release_year: parsedYear,
         youtube_url: songDraft.youtube_url.trim() || null,
         banner_url: songDraft.banner_url.trim() || null,
+        album_id: songDraft.album_id || null,
         status: songDraft.status,
       };
 
@@ -1214,6 +1229,9 @@ export function AdminDashboard({
                         {song.producer ?? "No producer"} ·{" "}
                         {song.circle ?? "No circle"} ·{" "}
                         {song.release_year ?? "No year"}
+                        {song.album_id && albumById.get(song.album_id)
+                          ? ` · Album: ${albumById.get(song.album_id)?.title}`
+                          : ""}
                       </p>
                     </div>
 
@@ -1432,8 +1450,33 @@ export function AdminDashboard({
                         </div>
                         <div className="sm:col-span-2 lg:col-span-3">
                           <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
-                            Banner / Jacket Image URL (defaults to YouTube
-                            thumbnail if blank)
+                            Album ({initialAlbums.length} Discogs releases)
+                          </label>
+                          <select
+                            value={songDraft.album_id}
+                            onChange={(e) =>
+                              setSongDraft({
+                                ...songDraft,
+                                album_id: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm font-semibold"
+                          >
+                            <option value="">No Album / Standalone</option>
+                            {initialAlbums.map((album) => (
+                              <option key={album.id} value={album.id}>
+                                {album.title}
+                                {album.release_year
+                                  ? ` (${album.release_year})`
+                                  : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="sm:col-span-2 lg:col-span-3">
+                          <label className="mb-1 block text-[11px] font-bold uppercase text-[#4b635e]">
+                            Banner / Jacket Image URL (defaults to Album cover
+                            or YouTube thumbnail if blank)
                           </label>
                           <input
                             type="url"
@@ -1447,29 +1490,37 @@ export function AdminDashboard({
                             placeholder="https://... (custom cover, jacket, or thumbnail)"
                             className="w-full rounded-lg border border-[#9adcc7] bg-white px-3 py-1.5 text-sm"
                           />
-                          {getSongBannerUrl(
-                            songDraft.banner_url,
-                            songDraft.youtube_url
-                          ) ? (
-                            <div className="relative mt-2 h-12 overflow-hidden rounded-lg border border-[#bfeede] bg-white">
-                              <img
-                                src={
-                                  getSongBannerUrl(
-                                    songDraft.banner_url,
-                                    songDraft.youtube_url
-                                  ) ?? ""
-                                }
-                                alt="Song banner preview"
-                                className="h-full w-full object-cover opacity-40"
-                              />
-                              <div className="absolute inset-0 bg-gradient-to-r from-white/95 via-white/80 to-white/30" />
-                              <span className="relative z-10 flex h-full items-center px-3 text-[11px] font-bold text-[#0f3d33]">
-                                {songDraft.banner_url.trim()
-                                  ? "Custom Banner Preview"
-                                  : "YouTube Thumbnail Fallback Preview"}
-                              </span>
-                            </div>
-                          ) : null}
+                          {(() => {
+                            const selectedAlbum = songDraft.album_id
+                              ? albumById.get(songDraft.album_id)
+                              : null;
+                            const previewUrl = getSongBannerUrl(
+                              songDraft.banner_url,
+                              songDraft.youtube_url,
+                              selectedAlbum?.cover_url
+                            );
+                            if (!previewUrl) {
+                              return null;
+                            }
+                            const label = songDraft.banner_url.trim()
+                              ? "Custom Banner Preview"
+                              : selectedAlbum?.cover_url
+                                ? "Linked Album Cover Fallback Preview"
+                                : "YouTube Thumbnail Fallback Preview";
+                            return (
+                              <div className="relative mt-2 h-12 overflow-hidden rounded-lg border border-[#bfeede] bg-white">
+                                <img
+                                  src={previewUrl}
+                                  alt="Song banner preview"
+                                  className="h-full w-full object-cover opacity-40"
+                                />
+                                <div className="absolute inset-0 bg-gradient-to-r from-white/95 via-white/80 to-white/30" />
+                                <span className="relative z-10 flex h-full items-center px-3 text-[11px] font-bold text-[#0f3d33]">
+                                  {label}
+                                </span>
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
 
